@@ -395,6 +395,18 @@ SELECT c.ticker AS bbg_ticker, c.year AS fiscal_year, c.quarter, c.source, c.sec
     comment: "Comentario.", author: "Nombre de quien lo escribió.", created_at: "Creado.", updated_at: "Última edición.",
   });
 
+V("model_update_notes",
+  "Comentario libre del equipo sobre POR QUÉ / CUÁNDO el analista actualizó una versión de su modelo (ej. 'post 3Q26', 'post TSX', 'nuevo guidance'). Se escribe en el deep-dive junto a la fecha del modelo. Una nota por (kind, papel, versión).",
+  `
+SELECT n.kind, n.ticker AS bbg_ticker, n.update_date, n.note,
+       ${userName("n.updated_by")} AS author, n.updated_at
+  FROM model_update_notes n`,
+  {
+    kind: "'company' = modelo de empresa (model_financials) | 'bank' = modelo de banco (bank_model_financials); la versión está en model_versions.",
+    bbg_ticker: TICKER, update_date: "Fecha de la versión del modelo comentada (= update_date del header).",
+    note: "Comentario.", author: "Nombre de quien lo escribió.", updated_at: "Última edición.",
+  });
+
 V("tearsheet_pdfs",
   "Fichas en PDF (\"ficha\" = tearsheet de resultados de una empresa) guardadas en el repositorio. Una ficha viva por papel; las multi-empresa (is_multi_company) listan sus papeles en tearsheet_pdf_securities. Los NÚMEROS de la ficha están en reported_financials / reported_kpis.",
   `

@@ -499,6 +499,19 @@ COMMENT ON COLUMN ai.reported_financials_comments.author IS 'Nombre de quien lo 
 COMMENT ON COLUMN ai.reported_financials_comments.created_at IS 'Creado.';
 COMMENT ON COLUMN ai.reported_financials_comments.updated_at IS 'Última edición.';
 
+-- ── ai.model_update_notes ────────────────────────────────────────────────────
+CREATE VIEW ai.model_update_notes AS
+SELECT n.kind, n.ticker AS bbg_ticker, n.update_date, n.note,
+       (SELECT u.name FROM users u WHERE lower(u.email) = lower(n.updated_by) LIMIT 1) AS author, n.updated_at
+  FROM model_update_notes n;
+COMMENT ON VIEW ai.model_update_notes IS 'Comentario libre del equipo sobre POR QUÉ / CUÁNDO el analista actualizó una versión de su modelo (ej. ''post 3Q26'', ''post TSX'', ''nuevo guidance''). Se escribe en el deep-dive junto a la fecha del modelo. Una nota por (kind, papel, versión).';
+COMMENT ON COLUMN ai.model_update_notes.kind IS '''company'' = modelo de empresa (model_financials) | ''bank'' = modelo de banco (bank_model_financials); la versión está en model_versions.';
+COMMENT ON COLUMN ai.model_update_notes.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker.';
+COMMENT ON COLUMN ai.model_update_notes.update_date IS 'Fecha de la versión del modelo comentada (= update_date del header).';
+COMMENT ON COLUMN ai.model_update_notes.note IS 'Comentario.';
+COMMENT ON COLUMN ai.model_update_notes.author IS 'Nombre de quien lo escribió.';
+COMMENT ON COLUMN ai.model_update_notes.updated_at IS 'Última edición.';
+
 -- ── ai.tearsheet_pdfs ────────────────────────────────────────────────────────
 CREATE VIEW ai.tearsheet_pdfs AS
 SELECT f.id, f.ticker AS bbg_ticker, (f.ticker IS NULL) AS is_multi_company, f.fiscal_year, f.quarter, f.month,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
-import { FileText, Download, Upload, Trash2, Search, ShieldAlert, Pencil, MessageSquareText, X } from "lucide-react";
+import { FileText, Download, Upload, Trash2, Search, ShieldAlert, Pencil, MessageSquareText, X, CalendarDays, ArrowDownAZ } from "lucide-react";
 import CreatePresentationModal from "@/components/CreatePresentationModal";
 import ReviewCaseModal from "@/components/presentations/ReviewCaseModal";
 import { REVIEWABLE_CATEGORY, SECTOR_CATEGORY, type Presentation } from "@/lib/presentationDto";
@@ -14,6 +14,26 @@ import { periodKey } from "@/lib/quarters";
 // Clave de orden del período de una ficha (quarter o mes, mayor = más nuevo).
 const fichaKey = (f: { fiscal_year: number; quarter: number; month: number | null }) =>
   periodKey(f.fiscal_year, f.quarter, f.month);
+
+// ── Orden de las listas ───────────────────────────────────────────────────────
+// Por defecto, fecha (más nuevo primero); el botón "Name" pasa a alfabético.
+type SortMode = "date" | "name";
+const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+
+// Fecha de un documento: la del caso si la tiene; si no, la de carga (la misma que se muestra).
+const presDate = (p: Presentation) => p.case_date ?? p.created_at;
+function comparePres(a: Presentation, b: Presentation, sort: SortMode): number {
+  return sort === "name"
+    ? byText(a.title, b.title) || presDate(b).localeCompare(presDate(a))
+    : presDate(b).localeCompare(presDate(a)) || byText(a.title, b.title);
+}
+
+// Fichas: la "fecha" es el período del informe (quarter/mes) y, dentro de él, la de carga.
+const fichaName = (f: Ficha) => (f.multi ? f.title : f.company_name);
+function compareFichas(a: Ficha, b: Ficha, sort: SortMode): number {
+  const byDate = fichaKey(b) - fichaKey(a) || b.created_at.localeCompare(a.created_at);
+  return sort === "name" ? byText(fichaName(a), fichaName(b)) || byDate : byDate || byText(fichaName(a), fichaName(b));
+}
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -446,7 +466,9 @@ export default function PresentationsPage() {
   const [fichaCountry, setFichaCountry] = useState<string>("All");
   const [fichaQuarter, setFichaQuarter] = useState<string>("All");
   const [fichaSearch,  setFichaSearch]  = useState("");
-  const [deletingId,   setDeletingId]   = useState<string | null>(null);
+  // Orden de la lista; se mantiene al cambiar de pestaña.
+  const [sortBy,       setSortBy]       = useState<SortMode>("date");
+  const [deletingId,  setDeletingId]   = useState<string | null>(null);
   const [deleteError,  setDeleteError]  = useState<string | null>(null);
   const [fichasError,        setFichasError]        = useState<string | null>(null);
   const [presentationsError, setPresentationsError] = useState<string | null>(null);
@@ -600,10 +622,7 @@ export default function PresentationsPage() {
     }
     return true;
   });
-  // Economics: el más nuevo primero (fecha del documento si la tiene; si no, la de carga).
-  if (mainCategory === "economics_team") {
-    displayFiles.sort((a, b) => (b.case_date ?? b.created_at).localeCompare(a.case_date ?? a.created_at));
-  }
+  displayFiles.sort((a, b) => comparePres(a, b, sortBy));
 
   // Países presentes en las fichas individuales, con conteo, ordenados por nombre
   // visible. Las multi no entran acá: tienen su propio chip "Multi-company".
@@ -646,10 +665,8 @@ export default function PresentationsPage() {
 
   // Las multi-empresa van en su propia lista, debajo de los países.
   const multiFichas = useMemo(
-    () => displayFichas.filter((f) => f.multi).sort((a, b) =>
-      fichaKey(b) - fichaKey(a) ||
-      b.created_at.localeCompare(a.created_at)),
-    [displayFichas],
+    () => displayFichas.filter((f) => f.multi).sort((a, b) => compareFichas(a, b, sortBy)),
+    [displayFichas, sortBy],
   );
 
   // Agrupadas por país (sólo cuando se ve "All"); dentro del país, por empresa.
@@ -665,13 +682,10 @@ export default function PresentationsPage() {
       .map(([code, rows]) => ({
         code,
         label: countryName(code),
-        // Quarter más nuevo primero; dentro del quarter, por empresa.
-        rows: [...rows].sort((a, b) =>
-          fichaKey(b) - fichaKey(a) ||
-          a.company_name.localeCompare(b.company_name)),
+        rows: [...rows].sort((a, b) => compareFichas(a, b, sortBy)),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [displayFichas]);
+  }, [displayFichas, sortBy]);
 
   const isFichas = mainCategory === "fichas";
   const docCount = isFichas ? displayFichas.length : displayFiles.length;
@@ -948,6 +962,28 @@ export default function PresentationsPage() {
               </div>
             </>
           )}
+
+          {/* Orden — para todas las pestañas */}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: "rgba(13,13,56,0.45)", minWidth: 52 }}>Sort</span>
+            <div className="flex items-center gap-1 p-0.5 rounded-md" style={PILL_WRAP}>
+              {([
+                { value: "date", label: "Date", Icon: CalendarDays },
+                { value: "name", label: "Name", Icon: ArrowDownAZ  },
+              ] as const).map(({ value, label, Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setSortBy(value)}
+                  title={value === "date" ? "Newest first" : "A → Z"}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-all"
+                  style={pillStyle(sortBy === value)}
+                >
+                  <Icon size={12} /> {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {deleteError && (

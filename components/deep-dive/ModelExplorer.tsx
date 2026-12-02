@@ -14,6 +14,7 @@ import { tickerPath } from "@/lib/issuer";
 import { companyEffMarketCapDetailed, companyEv, companyEvEbitda, companyPe, type LiveQuote } from "@/lib/modelMultiples";
 import ModelEstimateChart, { buildEstimateRows, buildRecommendationRows, type EstimateMetric, type EstimateRow } from "@/components/deep-dive/ModelEstimateChart";
 import ModelActionBar from "@/components/deep-dive/ModelActionBar";
+import ModelUpdateInfo from "@/components/deep-dive/ModelUpdateInfo";
 import ReviseModelModal, { ReviseButton } from "@/components/deep-dive/ReviseModelModal";
 import { exportRowsToPdf } from "@/lib/exportPdf";
 import { webModelLink, isLocalModelLink } from "@/lib/modelLink";
@@ -993,6 +994,8 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
           <tbody>
             {[
               { label: "Ticker Bloomberg", value: <span style={{ fontWeight: 700, color: C.TXT, ...MONO }}>{header.ticker}</span> },
+              // Fecha de la versión (destacada si >3 meses), contexto vs Fichas PDF y comentario.
+              { label: "Model updated",   value: <ModelUpdateInfo kind="company" ticker={header.ticker} updateDate={header.updateDate} /> },
               { label: "Recommendation",  value: <ReccBadge recc={header.recc} /> },
               { label: "Initial recommendation price",    value: initialPrice !== null
                   ? <span style={{ fontWeight: 700, color: C.TXT, ...MONO }}>{fmtSmall(initialPrice)}</span>

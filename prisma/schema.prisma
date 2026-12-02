@@ -703,6 +703,24 @@ model EmailResearch {
 // HEADER (cabecera) — un registro por (ticker, updateDate)
 // Mismos campos que el header de compañías, pero tabla aparte.
 // ------------------------------------------
+// Comentario libre sobre CUÁNDO/POR QUÉ el analista actualizó un modelo ("post 3Q26",
+// "post TSX", "cambio de guidance"…). Lo escribe cualquier usuario logueado desde el deep-dive
+// (ModelExplorer / BankModelExplorer). Tabla aparte —y sin FK— a propósito: el ingest de
+// modelos reescribe model_headers/bank_headers y no debe pisar los comentarios; borrar una
+// versión deja la nota huérfana, que es inofensiva.
+model ModelUpdateNote {
+  id         Int      @id @default(autoincrement())
+  kind       String   @db.VarChar(10)                    // "company" (model_headers) | "bank" (bank_headers)
+  ticker     String   @db.VarChar(100)                   // ticker Bloomberg tal como en el header
+  updateDate DateTime @map("update_date") @db.Date       // versión del modelo comentada
+  note       String   @db.VarChar(300)
+  updatedBy  String?  @map("updated_by") @db.VarChar(255)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([kind, ticker, updateDate])
+  @@map("model_update_notes")
+}
+
 model BankHeader {
   ticker      String   @db.VarChar(100)
   updateDate  DateTime @map("update_date") @db.Date
