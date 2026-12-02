@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import Navbar       from "@/components/Navbar";
 import AuthProvider from "@/components/AuthProvider";
@@ -9,10 +9,12 @@ import FitTablesLandscape   from "@/components/FitTablesLandscape";
 // Aptos (títulos) y Arial (todo lo demás) son fuentes de sistema: se declaran en
 // globals.css como --font-primary / --font-secondary, no vía next/font.
 // JetBrains Mono se mantiene solo para los pills monoespaciados de fuente/dato.
-const jetbrainsMono = JetBrains_Mono({
-  subsets:  ["latin"],
+// Self-hosted (subset latin, fuente variable 400–500): con next/font/google el build de
+// Railway dependía de Google Fonts y falló cuando éste respondió distinto (2026-12-02).
+const jetbrainsMono = localFont({
+  src:      "./fonts/JetBrainsMono-latin.woff2",
   variable: "--font-mono",
-  weight:   ["400", "500"],
+  weight:   "400 500",
   display:  "swap",
 });
 
