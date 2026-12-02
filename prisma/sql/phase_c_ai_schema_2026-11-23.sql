@@ -726,6 +726,35 @@ COMMENT ON COLUMN ai.fund_benchmark_weights.benchmark_name IS 'Benchmark.';
 COMMENT ON COLUMN ai.fund_benchmark_weights.benchmark_weight IS 'Peso en el benchmark, DECIMAL.';
 COMMENT ON COLUMN ai.fund_benchmark_weights.overweight IS 'Sobre/sub-ponderación, DECIMAL.';
 
+-- ── ai.fund_performance_attribution ──────────────────────────────────────────
+CREATE VIEW ai.fund_performance_attribution AS
+SELECT a.fund, a.report_date, a.security, a.row_type, (a.row_type = 'company') AS is_security,
+       a.benchmark,
+       a.fund_avg_weight, a.bench_avg_weight,
+       (a.fund_avg_weight - a.bench_avg_weight) AS active_weight,
+       a.fund_contrib, a.bench_contrib,
+       a.alloc_effect, a.select_effect, a.total_effect,
+       a.source_file,
+       (a.report_date = max(a.report_date) OVER (PARTITION BY a.fund)) AS is_latest
+  FROM performance_attribution a;
+COMMENT ON VIEW ai.fund_performance_attribution IS 'Performance attribution (Brinson) de cada fondo de Moneda contra su benchmark: aporte de cada papel al retorno relativo, separado en efecto asignación y efecto selección. Un informe por fecha (fin de mes, esporádico: no todos los meses). El período de cada informe es ACUMULADO DEL AÑO a report_date (YTD); el de diciembre = año calendario completo. NO sumes entre fechas. Cada (fund, report_date) trae filas por papel (row_type = ''company'') + filas resumen (''Equity Long'', ''[Cash & Other]'', ''Total''): para totales usá la fila ''Total'', no sumes las de papeles junto con las resumen. Todo en DECIMAL (0.08 = 8%).';
+COMMENT ON COLUMN ai.fund_performance_attribution.fund IS 'Fondo, con el código del informe: ''PIONERO'' (Pionero), ''MRV'' (Moneda Renta Variable), ''ORANGE'' (Orange), ''MLE'' (Moneda Latin America Equities), ''MSC - Moneda Small Cap Latinoamérica'' (Moneda LatAm Small Cap), ''GLORY'' (Glory), ''MERCER'' (Mercer). Brasil (Patria) todavía sin datos.';
+COMMENT ON COLUMN ai.fund_performance_attribution.report_date IS 'Fecha de cierre del informe (fin de mes). El período cubierto es el acumulado del año a esta fecha.';
+COMMENT ON COLUMN ai.fund_performance_attribution.security IS 'Papel por NOMBRE corto del informe (''ALFA'', ''CENCOSUD''), NO es ticker Bloomberg: cruzar con securities.company_name/local_name con cuidado. En filas resumen repite row_type.';
+COMMENT ON COLUMN ai.fund_performance_attribution.row_type IS '''company'' = un papel; ''Equity Long'' = suma de las acciones; ''[Cash & Other]'' = caja y otros; ''Total'' = fondo completo vs benchmark.';
+COMMENT ON COLUMN ai.fund_performance_attribution.is_security IS 'true = fila de un papel (row_type = ''company''). Filtrá por esto para rankings de papeles.';
+COMMENT ON COLUMN ai.fund_performance_attribution.benchmark IS 'Benchmark del fondo (''IPSA'', ''MSCI Chile SC Net'', ''M1LAIM Index''…).';
+COMMENT ON COLUMN ai.fund_performance_attribution.fund_avg_weight IS 'Peso PROMEDIO del papel en el fondo durante el período, DECIMAL.';
+COMMENT ON COLUMN ai.fund_performance_attribution.bench_avg_weight IS 'Peso PROMEDIO del papel en el benchmark durante el período, DECIMAL. 0 = no está en el benchmark.';
+COMMENT ON COLUMN ai.fund_performance_attribution.active_weight IS 'fund_avg_weight − bench_avg_weight (sobre/sub-ponderación promedio), DECIMAL.';
+COMMENT ON COLUMN ai.fund_performance_attribution.fund_contrib IS 'Contribución del papel al retorno del FONDO en el período, DECIMAL (en la fila ''Total'' = retorno del fondo).';
+COMMENT ON COLUMN ai.fund_performance_attribution.bench_contrib IS 'Contribución del papel al retorno del BENCHMARK en el período, DECIMAL (en la fila ''Total'' = retorno del benchmark).';
+COMMENT ON COLUMN ai.fund_performance_attribution.alloc_effect IS 'Efecto asignación (por sobre/sub-ponderar), DECIMAL.';
+COMMENT ON COLUMN ai.fund_performance_attribution.select_effect IS 'Efecto selección, DECIMAL.';
+COMMENT ON COLUMN ai.fund_performance_attribution.total_effect IS 'Efecto total = alloc_effect + select_effect: aporte del papel al retorno RELATIVO (alpha) del fondo vs benchmark, DECIMAL. En la fila ''Total'' = exceso de retorno del período.';
+COMMENT ON COLUMN ai.fund_performance_attribution.source_file IS 'Excel de origen del informe.';
+COMMENT ON COLUMN ai.fund_performance_attribution.is_latest IS 'true = es la foto más reciente de ese fondo (último informe cargado). Filtrá por esto para "el dato actual".';
+
 -- ── ai.fund_peer_returns ─────────────────────────────────────────────────────
 CREATE VIEW ai.fund_peer_returns AS
 SELECT r.report_date, r.familia AS family, r.currency, r.fund, r.subfamilia AS fund_group, (r.subfamilia = 'Moneda Funds') AS is_moneda,

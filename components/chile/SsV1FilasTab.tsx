@@ -6,7 +6,7 @@ import { PATRIA, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
 import { OVERRIDE_FIELDS } from "@/lib/ssOverrideFields";
 import { norm } from "@/lib/ssHomologacion";
 import { normBBG } from "@/lib/bbg";
-import type { SsRowStatus, RowStatus } from "@/app/api/admin/ss-rows/route";
+import type { SsRowStatus, RowStatus, FichaHuerfana, SsRowIssue } from "@/app/api/admin/ss-rows/route";
 import type { EmpresaAdminRow } from "@/app/api/admin/empresas/route";
 
 // ── Pestaña "Filas del Stock Selection" ─────────────────────────────────────────
@@ -38,10 +38,15 @@ const STATUS_META: Record<RowStatus, { label: string; color: string; bg: string;
 
 interface FilasPayload {
   rows: SsRowStatus[];
-  counts: { total: number; ok: number; sinHomologacion: number; ocultas: number; sinRetornos: number; sembradas: number };
+  counts: { total: number; ok: number; sinHomologacion: number; ocultas: number; sinRetornos: number; sembradas: number; conProblemas: number };
+  fichasHuerfanas: FichaHuerfana[];
   snapshotRows: number;
   unusedReturns: string[];
 }
+
+type Filtro = RowStatus | "all" | "problemas";
+
+const ISSUE_COLOR: Record<SsRowIssue["level"], string> = { error: NEG, warn: WARN, info: TEXT3 };
 
 /** Período activo de la vista — los datos iniciales se guardan contra ese trimestre. */
 export interface PeriodoActivo { fy: number; q: number; label: string }
@@ -51,7 +56,7 @@ export default function SsV1FilasTab({ onSourceChanged, periodo }: { onSourceCha
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<RowStatus | "all">("all");
+  const [filter, setFilter] = useState<Filtro>("all");
   const [busy, setBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [showUnused, setShowUnused] = useState(false);
@@ -82,10 +87,25 @@ export default function SsV1FilasTab({ onSourceChanged, periodo }: { onSourceCha
       .finally(() => setBusy(null));
   };
 
+  // Ficha fuera del orden → sumarla con su nombre de la maestra (el mismo que usaría la vista).
+  const sumarHuerfana = (f: FichaHuerfana) => {
+    if (!f.nombre) return;
+    setBusy(f.ticker); setError(null);
+    fetch("/api/admin/ss-rows", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ company: f.nombre }),
+    })
+      .then(async (res) => { const j = await res.json(); if (!res.ok) throw new Error(j.error || "No se pudo sumar"); })
+      .then(() => { load(); onSourceChanged(); })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(null));
+  };
+
   const shown = useMemo(() => {
     const term = q.trim().toLowerCase();
     return (data?.rows ?? []).filter((r) =>
-      (filter === "all" || r.status === filter) &&
+      (filter === "all" || r.status === filter ||
+        (filter === "problemas" && r.issues.some((i) => i.level !== "info"))) &&
       (!term || r.company.toLowerCase().includes(term) || (r.tickerBBG ?? "").toLowerCase().includes(term)),
     );
   }, [data, q, filter]);
@@ -111,6 +131,10 @@ export default function SsV1FilasTab({ onSourceChanged, periodo }: { onSourceCha
           Sin retornos {c ? c.sinRetornos : "—"}
         </button>
         <button onClick={() => setFilter("oculta")} style={chip(filter === "oculta", TEXT2, STATUS_META.oculta.bg)}>Ocultas {c ? c.ocultas : "—"}</button>
+        <button onClick={() => setFilter("problemas")} title="Filas con algún aviso: nombre ambiguo, sin ficha, serie faltante…"
+          style={chip(filter === "problemas", NEG, "rgba(248,72,94,0.10)")}>
+          Con avisos {c ? c.conProblemas : "—"}
+        </button>
         {!!c?.sembradas && (
           <button onClick={() => setFilter("sembrada")} style={chip(filter === "sembrada", INK, STATUS_META.sembrada.bg)}>Sembradas {c.sembradas}</button>
         )}
@@ -132,7 +156,33 @@ export default function SsV1FilasTab({ onSourceChanged, periodo }: { onSourceCha
 
       {error && <div style={{ fontSize: 12, color: NEG, fontWeight: 600, marginBottom: 8 }}>{error}</div>}
 
-      <div style={{ overflow: "auto", maxHeight: 400, border: `1px solid ${BORDER}`, borderRadius: 6 }}>
+      {/* Fichas cargadas que no son de ninguna compañía del orden: la vista NO las muestra. */}
+      {!!data?.fichasHuerfanas.length && (
+        <div style={{ marginBottom: 10, border: `1px solid ${WARN}`, borderRadius: 6, background: "rgba(255,107,6,0.06)", padding: "8px 10px" }}>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: TEXT1, marginBottom: 3 }}>
+            {data.fichasHuerfanas.length} ficha{data.fichasHuerfanas.length === 1 ? "" : "s"} cargada{data.fichasHuerfanas.length === 1 ? "" : "s"} fuera del orden
+          </div>
+          <div style={{ fontSize: 10.5, color: TEXT2, marginBottom: 6, lineHeight: 1.5 }}>
+            Subiste su ficha pero no están en Orden y secciones, así que Stock Selection no las muestra (siguen en Last Ficha y Resumen de Resultados).
+            Si las querés en la tabla, sumalas; si la ficha sobra, se borra en la pestaña <strong>Fichas</strong>.
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {data.fichasHuerfanas.map((f) => (
+              <span key={f.ticker} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 4px 3px 8px", borderRadius: 5, background: "#fff", border: `1px solid ${BORDER}`, fontSize: 10.5 }}>
+                <strong style={{ color: TEXT1 }}>{f.nombre ?? "—"}</strong>
+                <span style={{ color: TEXT3, ...NUMF }}>{f.ticker.replace(/\s+EQUITY$/i, "")} · al {f.lastPeriod}</span>
+                <button onClick={() => sumarHuerfana(f)} disabled={!f.nombre || busy === f.ticker}
+                  title={f.nombre ? `Sumar "${f.nombre}" al orden (sección Otros)` : "El ticker no está en la maestra"}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 7px", fontSize: 9.5, fontWeight: 700, borderRadius: 4, border: "none", background: f.nombre ? INK : "rgba(13,13,56,0.18)", color: "#fff", cursor: f.nombre && busy !== f.ticker ? "pointer" : "default" }}>
+                  <Plus size={9} /> Sumar
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div style={{ overflow: "auto", maxHeight: 460, border: `1px solid ${BORDER}`, borderRadius: 6 }}>
         <table style={{ borderCollapse: "separate", borderSpacing: 0, width: "100%" }}>
           <thead>
             <tr>
@@ -140,7 +190,8 @@ export default function SsV1FilasTab({ onSourceChanged, periodo }: { onSourceCha
               <th style={th}>Estado</th>
               <th style={th}>Ticker BBG</th>
               <th style={th}>Retornos por serie</th>
-              <th style={th}>Industria</th>
+              <th style={th}>Ficha · Modelo</th>
+              <th style={th}>Diagnóstico</th>
               <th style={{ ...th, textAlign: "right" }}>Acciones</th>
             </tr>
           </thead>
@@ -180,7 +231,23 @@ export default function SsV1FilasTab({ onSourceChanged, periodo }: { onSourceCha
                       })}
                     </div>
                   </td>
-                  <td style={{ ...td, fontSize: 10, color: TEXT2, maxWidth: 130 }}>{r.industria || "—"}</td>
+                  <td style={{ ...td, fontSize: 10, ...NUMF, whiteSpace: "nowrap" }}>
+                    <div style={{ color: r.ficha ? TEXT1 : NEG }} title={r.ficha ? `Ficha ${r.ficha.ticker}${r.ficha.sharesAB ? " · trae acciones A/B" : ""}` : "Sin ficha cargada"}>
+                      F: {r.ficha ? `${r.ficha.ticker.replace(/\s+EQUITY$/i, "")} · ${r.ficha.lastPeriod}` : "—"}
+                    </div>
+                    <div style={{ color: r.modelTicker ? TEXT1 : TEXT3 }} title={r.modelTicker ? "Modelo del analista que usa la vista" : "Sin modelo"}>
+                      M: {r.modelTicker ?? "—"}
+                    </div>
+                  </td>
+                  <td style={{ ...td, fontSize: 10, maxWidth: 360, lineHeight: 1.4 }}>
+                    {r.issues.length === 0
+                      ? <span style={{ color: POS, fontWeight: 600 }}>Sin observaciones</span>
+                      : r.issues.map((it, j) => (
+                          <div key={j} style={{ color: ISSUE_COLOR[it.level], fontWeight: it.level === "info" ? 400 : 600, marginBottom: 2 }}>
+                            {it.level === "error" ? "✕ " : it.level === "warn" ? "! " : "· "}{it.text}
+                          </div>
+                        ))}
+                  </td>
                   <td style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>
                     <button onClick={() => toggleHidden(r)} disabled={busy === r.key}
                       title={r.hidden ? "Volver a mostrarla en la tabla" : "Ocultarla de la tabla (no borra datos)"}
@@ -192,10 +259,10 @@ export default function SsV1FilasTab({ onSourceChanged, periodo }: { onSourceCha
               );
             })}
             {!loading && shown.length === 0 && (
-              <tr><td colSpan={6} style={{ padding: 26, textAlign: "center", color: TEXT3, fontSize: 12.5 }}>Sin filas para el filtro actual.</td></tr>
+              <tr><td colSpan={7} style={{ padding: 26, textAlign: "center", color: TEXT3, fontSize: 12.5 }}>Sin filas para el filtro actual.</td></tr>
             )}
             {loading && !data && (
-              <tr><td colSpan={6} style={{ padding: 26, textAlign: "center", color: TEXT3, fontSize: 12.5 }}>Cargando…</td></tr>
+              <tr><td colSpan={7}style={{ padding: 26, textAlign: "center", color: TEXT3, fontSize: 12.5 }}>Cargando…</td></tr>
             )}
           </tbody>
         </table>

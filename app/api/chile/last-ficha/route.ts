@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normalizeTicker } from "@/lib/issuer";
 import { normBBG } from "@/lib/bbg";
+import { parseRegion, loadMaestraByTicker } from "@/lib/region";
 
 export const dynamic = "force-dynamic";
 
 // Chile → Last Ficha: resumen de resultados de UNA compañía a partir de lo que subió la macro
 // "Send Ficha" (ficha_statements + ficha_kpis), con los comentarios de los analistas.
 //
-//   GET /api/chile/last-ficha                       → compañías con ficha (para el selector)
+//   GET /api/chile/last-ficha[?region=latam]        → compañías con ficha (para el selector),
+//                                                    de Chile (default) o de Latam
 //   GET /api/chile/last-ficha?ticker=X[&fy=&q=]     → la ficha, con trimestre base fy/q
 //                                                    (por defecto el último cargado)
 //
@@ -231,11 +233,15 @@ export async function GET(request: NextRequest) {
   try {
     // ── Lista de compañías ──
     if (!tickerParam) {
-      const [rows, last, names] = await Promise.all([
+      // ?region=chile (default) | latam — por country_risk de la maestra (lib/region).
+      const region = parseRegion(request.nextUrl.searchParams.get("region"));
+      const [allRows, last, names, maestra] = await Promise.all([
         prisma.fichaStatement.groupBy({ by: ["ticker"], _max: { updatedAt: true } }),
         prisma.fichaStatement.groupBy({ by: ["ticker"], where: { periodType: "Q" }, _max: { year: true } }),
         companyNames(),
+        loadMaestraByTicker(),
       ]);
+      const rows = allRows.filter((r) => (maestra.get(normBBG(r.ticker) ?? "")?.region ?? "chile") === region);
       const lastYear = new Map(last.map((r) => [r.ticker, r._max.year]));
       const lastQ = await Promise.all(rows.map(async (r) => {
         const y = lastYear.get(r.ticker);

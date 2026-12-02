@@ -54,7 +54,6 @@ const RETIRED_TABLES: Record<string, string> = {
   LastRun:                'last_run se eliminó (nunca tuvo datos).',
   LatamEquitySnapshot:    'latam_equity_snapshots se eliminó junto con la vista Perf. Attribution de LatAm.',
   BetaSensitivity:        'beta_sensitivity se eliminó junto con la vista Beta Exposure.',
-  PerformanceAttribution: 'performance_attribution se eliminó junto con la pestaña Performance Attribution de Fondos.',
   CompanyIsin:            'company_isins se reemplazó por security_aliases; los nombres nuevos se dan de alta desde el track record (Add Recommendation) o en Admin Issues.',
   StockSelectionV1:       'stock_selection_v1 se eliminó: los fundamentales de Stock Selection salen de las fichas (macro SubirFicha → /api/ficha/ingest).',
   TotalReturnIndex:       'total_return_index se eliminó: los retornos salen de TickerReturnSnapshot (también el deep-dive).',
@@ -111,7 +110,10 @@ export async function POST(request: Request) {
 
       // --- TABLAS DE FONDOS Y UNIVERSO ---
       case 'FundPortfolioWeights':
-        await prisma.fundPortfolioWeight.createMany({ data: rows, skipDuplicates: true }); 
+        await prisma.fundPortfolioWeight.createMany({ data: rows, skipDuplicates: true });
+        break;
+      case 'PerformanceAttribution':
+        await prisma.performanceAttribution.createMany({ data: rows, skipDuplicates: true });
         break;
       // 'ProyeccionesFinancieras' se eliminó (2026-11-18): las proyecciones salen de los
       // modelos del analista (AnalystModel / BankModel). Un envío viejo cae en el default (400).

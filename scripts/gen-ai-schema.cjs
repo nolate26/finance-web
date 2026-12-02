@@ -574,6 +574,37 @@ SELECT w.fund_name AS fund, w.report_date, w.company AS security,
     portfolio_weight: "Peso en el fondo, DECIMAL.", benchmark_name: "Benchmark.", benchmark_weight: "Peso en el benchmark, DECIMAL.", overweight: "Sobre/sub-ponderación, DECIMAL.",
   });
 
+V("fund_performance_attribution",
+  "Performance attribution (Brinson) de cada fondo de Moneda contra su benchmark: aporte de cada papel al retorno relativo, separado en efecto asignación y efecto selección. Un informe por fecha (fin de mes, esporádico: no todos los meses). El período de cada informe es ACUMULADO DEL AÑO a report_date (YTD); el de diciembre = año calendario completo. NO sumes entre fechas. Cada (fund, report_date) trae filas por papel (row_type = 'company') + filas resumen ('Equity Long', '[Cash & Other]', 'Total'): para totales usá la fila 'Total', no sumes las de papeles junto con las resumen. Todo en DECIMAL (0.08 = 8%).",
+  `
+SELECT a.fund, a.report_date, a.security, a.row_type, (a.row_type = 'company') AS is_security,
+       a.benchmark,
+       a.fund_avg_weight, a.bench_avg_weight,
+       (a.fund_avg_weight - a.bench_avg_weight) AS active_weight,
+       a.fund_contrib, a.bench_contrib,
+       a.alloc_effect, a.select_effect, a.total_effect,
+       a.source_file,
+       (a.report_date = max(a.report_date) OVER (PARTITION BY a.fund)) AS is_latest
+  FROM performance_attribution a`,
+  {
+    fund: "Fondo, con el código del informe: 'PIONERO' (Pionero), 'MRV' (Moneda Renta Variable), 'ORANGE' (Orange), 'MLE' (Moneda Latin America Equities), 'MSC - Moneda Small Cap Latinoamérica' (Moneda LatAm Small Cap), 'GLORY' (Glory), 'MERCER' (Mercer). Brasil (Patria) todavía sin datos.",
+    report_date: "Fecha de cierre del informe (fin de mes). El período cubierto es el acumulado del año a esta fecha.",
+    security: "Papel por NOMBRE corto del informe ('ALFA', 'CENCOSUD'), NO es ticker Bloomberg: cruzar con securities.company_name/local_name con cuidado. En filas resumen repite row_type.",
+    row_type: "'company' = un papel; 'Equity Long' = suma de las acciones; '[Cash & Other]' = caja y otros; 'Total' = fondo completo vs benchmark.",
+    is_security: "true = fila de un papel (row_type = 'company'). Filtrá por esto para rankings de papeles.",
+    benchmark: "Benchmark del fondo ('IPSA', 'MSCI Chile SC Net', 'M1LAIM Index'…).",
+    fund_avg_weight: "Peso PROMEDIO del papel en el fondo durante el período, DECIMAL.",
+    bench_avg_weight: "Peso PROMEDIO del papel en el benchmark durante el período, DECIMAL. 0 = no está en el benchmark.",
+    active_weight: "fund_avg_weight − bench_avg_weight (sobre/sub-ponderación promedio), DECIMAL.",
+    fund_contrib: "Contribución del papel al retorno del FONDO en el período, DECIMAL (en la fila 'Total' = retorno del fondo).",
+    bench_contrib: "Contribución del papel al retorno del BENCHMARK en el período, DECIMAL (en la fila 'Total' = retorno del benchmark).",
+    alloc_effect: "Efecto asignación (por sobre/sub-ponderar), DECIMAL.",
+    select_effect: "Efecto selección, DECIMAL.",
+    total_effect: "Efecto total = alloc_effect + select_effect: aporte del papel al retorno RELATIVO (alpha) del fondo vs benchmark, DECIMAL. En la fila 'Total' = exceso de retorno del período.",
+    source_file: "Excel de origen del informe.",
+    is_latest: LATEST("de ese fondo (último informe cargado)"),
+  });
+
 V("fund_peer_returns",
   "Retornos y métricas de fondos de Moneda, fondos pares, índices y monedas (Excel de rentabilidades, varios informes por semana). Granularidad: fondo/serie DENTRO DE UNA FAMILIA (estrategia de comparación). OJO: el mismo índice (IPSA, Ibovespa, CEMBI…) se repite en varias familias con since-inception distinto → filtrá por family y no sumes/promedies entre familias. Retornos, sigma, alpha y fee en % (68.6 = 68,6%); beta como ratio.",
   `

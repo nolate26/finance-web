@@ -4,7 +4,7 @@ import { requireAdmin, getSessionUser } from "@/lib/auth";
 import { normBBG } from "@/lib/bbg";
 import { logAdminChanges } from "@/lib/adminLog";
 import {
-  norm, cleanBBG, NAME_OVERRIDES, SERIES_NAMES,
+  norm, cleanBBG, candidateRows, SERIES_NAMES,
   buildTickerUnits, type TickerUnitInput,
 } from "@/lib/ssHomologacion";
 import { loadSsUniverse } from "@/lib/ssUniverse";
@@ -121,8 +121,7 @@ async function loadTickerUnits() {
   const empByName = (key: string): Emp | null => byName.get(norm(key))?.[0] ?? null;
   const resolveBBG = (company: string): string | null => {
     const key = norm(company);
-    let rows = byName.get(key);
-    if ((!rows || !rows.length) && NAME_OVERRIDES[key]) rows = byName.get(NAME_OVERRIDES[key]);
+    const rows = candidateRows(byName, key);
     if (!rows || !rows.length) return null;
     const scored = rows.map((r) => { const y = yahooOf(r); return { r, score: y ? (/\.SN$/i.test(y) ? 2 : 1) : 0 }; });
     scored.sort((a, b) => b.score - a.score);
@@ -145,9 +144,11 @@ async function loadTickerUnits() {
     const ficha = cands.map((t) => fichaFunds.get(t)).find(Boolean);
     const sharesA = lastOf(ficha?.sharesSeries.get("A"));
     const sharesB = lastOf(ficha?.sharesSeries.get("B"));
-    const dual = !!sn && sharesA != null && sharesB != null;
+    // Misma regla que la vista: dual si ambas clases existen en la maestra, tenga o no la ficha
+    // las acciones por serie (sin ellas la unidad no pondera, como cualquier compañía sin ficha).
+    const dual = !!sn && !!empByName(sn.A) && !!empByName(sn.B);
     sharesByUnit.set(k, lastOf(ficha?.metrics.get("shares")) != null);
-    if (dual) { sharesByUnit.set(`${k}-a`, true); sharesByUnit.set(`${k}-b`, true); }
+    if (dual) { sharesByUnit.set(`${k}-a`, sharesA != null); sharesByUnit.set(`${k}-b`, sharesB != null); }
     return {
       company,
       tickerBBG,

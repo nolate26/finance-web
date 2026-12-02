@@ -6,6 +6,7 @@ import type { FichaRow as FichaDoc } from "@/app/api/fichas/route";
 import { downloadLastFichaPdf, type PdfCell, type PdfRow } from "@/lib/lastFichaPdf";
 import { usePhone } from "@/lib/useBreakpoint";
 import { PATRIA, FONT_PRIMARY, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
+import type { Region } from "@/lib/region";
 import type {
   LastFichaCompany, LastFichaComment, LastFichaFmt, LastFichaPayload, LastFichaRow,
 } from "@/app/api/chile/last-ficha/route";
@@ -92,7 +93,9 @@ interface EditTarget {
 }
 
 // ── Componente ──────────────────────────────────────────────────────────────────
-export default function LastFicha({ initialTicker = null }: { initialTicker?: string | null }) {
+export default function LastFicha({ initialTicker = null, region = "chile" }: { initialTicker?: string | null; region?: Region }) {
+  // Última ficha consultada, recordada por región: abrir Latam no pisa la de Chile.
+  const lsKey = region === "latam" ? `${LS_TICKER}:latam` : LS_TICKER;
   const isPhone = usePhone();
   const [companies, setCompanies] = useState<LastFichaCompany[] | null>(null);
   const [ticker, setTicker] = useState<string | null>(null);
@@ -112,13 +115,13 @@ export default function LastFicha({ initialTicker = null }: { initialTicker?: st
   // Lista de compañías. Abre la última consultada por este usuario, o la ficha subida más
   // recientemente.
   useEffect(() => {
-    fetch("/api/chile/last-ficha")
+    fetch(`/api/chile/last-ficha?region=${region}`)
       .then((r) => r.json())
       .then((d: { companies?: LastFichaCompany[]; error?: string }) => {
         if (!d.companies) { setError(d.error ?? "No se pudo cargar la lista de fichas"); return; }
         setCompanies(d.companies);
         let saved: string | null = null;
-        try { saved = localStorage.getItem(LS_TICKER); } catch { /* sin storage */ }
+        try { saved = localStorage.getItem(lsKey); } catch { /* sin storage */ }
         // Prioridad: la compañía del link, la última consultada, la ficha más nueva.
         const wanted = initialTicker?.trim().toUpperCase().replace(/\s+/g, " ");
         const linked = wanted ? d.companies.find((c) => c.ticker === wanted) : undefined;
@@ -126,11 +129,11 @@ export default function LastFicha({ initialTicker = null }: { initialTicker?: st
         const pick = linked
           ?? d.companies.find((c) => c.ticker === saved)
           ?? [...d.companies].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-        if (linked) { try { localStorage.setItem(LS_TICKER, linked.ticker); } catch { /* sin storage */ } }
+        if (linked) { try { localStorage.setItem(lsKey, linked.ticker); } catch { /* sin storage */ } }
         setTicker(pick?.ticker ?? null);
       })
       .catch(() => setError("No se pudo cargar la lista de fichas"));
-  }, [initialTicker]);
+  }, [initialTicker, region, lsKey]);
 
   // Ficha PDF de Presentations (comentario + PDF) de la compañía abierta.
   const [docs, setDocs] = useState<FichaDoc[] | null>(null);
@@ -163,7 +166,7 @@ export default function LastFicha({ initialTicker = null }: { initialTicker?: st
 
   const chooseTicker = (t: string) => {
     setBaseKey(null); setTicker(t);
-    try { localStorage.setItem(LS_TICKER, t); } catch { /* sin storage */ }
+    try { localStorage.setItem(lsKey, t); } catch { /* sin storage */ }
   };
 
   // Guarda (o borra, con texto vacío) un comentario. Devuelve false si falló.

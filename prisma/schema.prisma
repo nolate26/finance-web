@@ -94,10 +94,30 @@ model FundPortfolioWeight {
   @@map("fund_portfolio_weights")
 }
 
-// performance_attribution, latam_equity_snapshots y beta_sensitivity se eliminaron el
-// 2026-11-23 junto con sus vistas (Performance Attribution de Fondos, la página /latam con
-// Perf. Attribution y Beta Exposure): feeds detenidos. Respaldo en backups/ y DROP en
-// prisma/sql/phase_b1_drop_2026-11-23.sql.
+// Pestaña Performance Attribution de /fondos. Se dropeó por error en la limpieza del
+// 2026-11-23 y se restauró el 2026-12-01 (datos desde backups/performance_attribution_2026-11-23.json).
+model PerformanceAttribution {
+  reportDate     DateTime @map("report_date") @db.Date
+  fund           String   @db.VarChar(200)
+  security       String   @db.VarChar(200)
+  sourceFile     String?  @map("source_file") @db.VarChar(255)
+  benchmark      String?  @db.VarChar(200)
+  fundAvgWeight  Float?   @map("fund_avg_weight")
+  fundContrib    Float?   @map("fund_contrib")
+  benchAvgWeight Float?   @map("bench_avg_weight")
+  benchContrib   Float?   @map("bench_contrib")
+  selectEffect   Float?   @map("select_effect")
+  allocEffect    Float?   @map("alloc_effect")
+  totalEffect    Float?   @map("total_effect")
+  rowType        String?  @map("row_type") @db.VarChar(50)
+
+  @@id([reportDate, fund, security])
+  @@map("performance_attribution")
+}
+
+// latam_equity_snapshots y beta_sensitivity se eliminaron el 2026-11-23 junto con sus
+// vistas (la página /latam con Perf. Attribution y Beta Exposure): feeds detenidos.
+// Respaldo en backups/ y DROP en prisma/sql/phase_b1_drop_2026-11-23.sql.
 // ==========================================
 // SECCIÓN: TOP PICKS
 // ==========================================

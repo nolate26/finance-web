@@ -3,8 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin, getSessionUser } from "@/lib/auth";
 import { logAdminChanges, ENTITY } from "@/lib/adminLog";
 import { normBBG } from "@/lib/bbg";
-import { norm, cleanBBG, NAME_OVERRIDES, SERIES_NAMES } from "@/lib/ssHomologacion";
+import { norm, cleanBBG, candidateRows, NAME_OVERRIDES, SERIES_NAMES } from "@/lib/ssHomologacion";
 import { loadSsUniverse, addToSsOrden, SECCION_NUEVAS } from "@/lib/ssUniverse";
+import { regionOfCountry } from "@/lib/region";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -44,6 +45,22 @@ export interface SsRowStatus {
   seccion: string | null;
   /** Existe sólo por su homologación + overrides, sin estar en el orden. */
   seeded: boolean;
+  /** Ficha que la vista usa (ticker + último período) o null. */
+  ficha: { ticker: string; lastPeriod: string; sharesAB: boolean } | null;
+  /** Ticker del último modelo del analista que la vista usa, o null. */
+  modelTicker: string | null;
+  /** Diagnóstico en castellano: qué está raro y cómo se arregla. */
+  issues: SsRowIssue[];
+}
+
+export interface SsRowIssue { level: "error" | "warn" | "info"; text: string }
+
+/** Ficha cargada cuyo ticker no lo reclama ninguna compañía del orden: la vista la ignora. */
+export interface FichaHuerfana {
+  ticker: string;
+  nombre: string | null;     // nombre en la maestra (nombre_chile o nombre_latam)
+  lastPeriod: string;
+  rows: number;
 }
 
 // ── GET — estado de todas las filas ─────────────────────────────────────────────
@@ -52,17 +69,25 @@ export async function GET() {
   if (deny) return deny;
 
   try {
-    const [universe, empresas, hiddenRows, snapRows] = await Promise.all([
+    const [universe, empresas, hiddenRows, snapRows, fichaAgg, fichaAB, modelRows] = await Promise.all([
       // stock_selection_orden + sembradas por overrides, igual que la vista.
       loadSsUniverse(),
       prisma.empresasIndustriasV2.findMany({
-        select: { id: true, nombreLatam: true, nombreChile: true, tickerBloomberg: true, yahooFinanceTicker: true, industriaChile: true },
+        select: { id: true, nombreLatam: true, nombreChile: true, tickerBloomberg: true, yahooFinanceTicker: true, industriaChile: true, countryRisk: true },
       }),
       // Resilientes: si falta `prisma db push` el panel igual carga, sin visibilidad ni retornos.
       prisma.stockSelectionHidden.findMany().catch(() => []),
       prisma.tickerReturnSnapshot.findMany({
         select: { tickerBBG: true, asOf: true, retMonth: true, retYtd: true, retYear: true, ret3y: true, ret5y: true },
       }).catch(() => []),
+      // Fichas: último cierre por ticker, y quién trae acciones por serie.
+      prisma.fichaStatement.groupBy({
+        by: ["ticker"], _max: { periodEnd: true }, _count: { _all: true },
+      }).catch(() => []),
+      prisma.fichaStatement.findMany({
+        where: { line: { in: ["# Shares (mn) A", "# Shares (mn) B"] } }, distinct: ["ticker"], select: { ticker: true },
+      }).catch(() => []),
+      prisma.modelHeader.findMany({ distinct: ["ticker"], select: { ticker: true } }).catch(() => []),
     ]);
 
     type Emp = (typeof empresas)[number];
@@ -74,17 +99,25 @@ export async function GET() {
     };
     for (const e of empresas) { if (!norm(e.nombreLatam)) continue; add(e.nombreLatam, e); add(e.nombreChile, e); }
 
-    // Mismo criterio de desempate que la vista: gana la fila con ticker Yahoo .SN.
+    // Mismo criterio que la vista: override primero, después desempate por ticker Yahoo .SN.
     const resolve = (company: string): Emp | null => {
-      const k = norm(company);
-      let rows = byName.get(k);
-      if ((!rows || !rows.length) && NAME_OVERRIDES[k]) rows = byName.get(NAME_OVERRIDES[k]);
+      const rows = candidateRows(byName, norm(company));
       if (!rows || !rows.length) return null;
       const scored = rows.map((r) => ({ r, score: r.yahooFinanceTicker ? (/\.SN$/i.test(r.yahooFinanceTicker) ? 2 : 1) : 0 }));
       scored.sort((a, b) => b.score - a.score);
       return scored[0].r;
     };
     const empByName = (k: string): Emp | null => byName.get(norm(k))?.[0] ?? null;
+
+    // Fichas y modelos por ticker normalizado.
+    const fichaMap = new Map<string, { ticker: string; lastPeriod: string; rows: number }>();
+    for (const f of fichaAgg) {
+      const k = normBBG(f.ticker); if (!k) continue;
+      fichaMap.set(k, { ticker: f.ticker, lastPeriod: f._max.periodEnd?.toISOString().slice(0, 10) ?? "—", rows: f._count._all });
+    }
+    const fichaConAB = new Set(fichaAB.map((f) => normBBG(f.ticker)).filter(Boolean) as string[]);
+    const modelSet = new Set(modelRows.map((m) => normBBG(m.ticker)).filter(Boolean) as string[]);
+    const claimed = new Set<string>(); // tickers de ficha/modelo que alguna compañía del orden usa
 
     const hiddenMap = new Map(hiddenRows.map((h) => [h.company, h]));
     const snapMap = new Map<string, (typeof snapRows)[number]>();
@@ -102,16 +135,51 @@ export async function GET() {
       const hid = hiddenMap.get(key) ?? null;
       const sn = SERIES_NAMES[key];
 
+      const rowA = sn ? empByName(sn.A) : null, rowB = sn ? empByName(sn.B) : null;
+      const dual = !!sn && !!rowA && !!rowB; // misma regla que la vista
       const series: SsRowSeries[] = [];
-      if (sn && emp) {
-        for (const lab of ["A", "B"] as const) {
-          const row = empByName(sn[lab]);
+      if (dual && emp) {
+        for (const [lab, row] of [["A", rowA], ["B", rowB]] as const) {
           const bbg = cleanBBG(row?.tickerBloomberg);
           series.push({ label: lab, bbg, ...retInfo(bbg) });
         }
       }
       const mainBbg = cleanBBG(emp?.tickerBloomberg);
-      series.push({ label: sn ? "consolidada" : "TOTAL", bbg: mainBbg, ...retInfo(mainBbg) });
+      series.push({ label: dual ? "consolidada" : "TOTAL", bbg: mainBbg, ...retInfo(mainBbg) });
+
+      // Tickers con los que la vista busca ficha y modelo (compañía + cada serie), en su orden.
+      const cands = [...new Set([emp?.tickerBloomberg, rowA?.tickerBloomberg, rowB?.tickerBloomberg]
+        .map((t) => normBBG(t)).filter((t): t is string => !!t))];
+      for (const t of cands) claimed.add(t);
+      const fichaT = cands.find((t) => fichaMap.has(t)) ?? null;
+      const fichaInfo = fichaT ? fichaMap.get(fichaT)! : null;
+      const modelT = cands.find((t) => modelSet.has(t)) ?? null;
+
+      // ── Diagnóstico ──
+      const issues: SsRowIssue[] = [];
+      if (!emp) {
+        issues.push({ level: "error", text: `"${g.company}" no calza con ningún nombre_latam / nombre_chile de la maestra. Creala en Database Tables con ese nombre, o corregí el nombre en Orden y secciones.` });
+      } else {
+        // Nombre ambiguo: calza con varias filas de tickers distintos y no hay override que decida.
+        const direct = byName.get(key) ?? [];
+        const distintos = [...new Set(direct.map((r) => cleanBBG(r.tickerBloomberg)).filter(Boolean))];
+        if (distintos.length > 1 && !NAME_OVERRIDES[key]) {
+          issues.push({ level: "warn", text: `Nombre ambiguo: "${g.company}" calza con ${distintos.length} tickers (${distintos.join(", ")}). Se eligió ${mainBbg}. Si no es el correcto, hay que fijarlo en NAME_OVERRIDES (lib/ssHomologacion).` });
+        }
+        if (sn && !dual) {
+          issues.push({ level: "error", text: `Es de doble serie, pero falta la fila de la serie ${!rowA ? `A ("${sn.A}")` : `B ("${sn.B}")`} en la maestra (nombre_chile). Se muestra como una sola fila.` });
+        }
+        if (!fichaInfo) {
+          issues.push({ level: "warn", text: `Sin ficha: no hay fundamentales ni acciones → M.Cap y múltiplos vacíos. Se busca por ${cands.join(" / ") || "—"}.` });
+        } else if (dual && !fichaConAB.has(fichaT!)) {
+          issues.push({ level: "warn", text: `La ficha (${fichaInfo.ticker}) no trae "# Shares (mn) A/B": las series se ven pero sin M.Cap. Cargalas en la ficha o como override sharesA/sharesB.` });
+        }
+        if (!modelT) {
+          issues.push({ level: "info", text: "Sin modelo del analista: 2026E/2027E vacíos; Rec/TP desde el historial de recomendaciones." });
+        }
+      }
+      if (hid) issues.push({ level: "info", text: `Oculta a mano${hid.reason ? `: ${hid.reason}` : ""}.` });
+      if (g.seeded) issues.push({ level: "info", text: "Fuera del orden: aparece sólo en los trimestres donde tiene valores manuales. Sumala al orden para que quede fija." });
 
       const visible = !!emp && !hid;
       // Orden del estado = orden en que conviene arreglarlo: sin homologación no se ve
@@ -130,13 +198,30 @@ export async function GET() {
         tickerBBG: mainBbg,
         yahooTicker: emp?.yahooFinanceTicker ?? null,
         industria: emp?.industriaChile ?? null,
-        dual: !!sn,
+        dual,
         series,
         seccion: g.seccion,
         seeded: g.seeded,
+        ficha: fichaInfo ? { ticker: fichaInfo.ticker, lastPeriod: fichaInfo.lastPeriod, sharesAB: fichaConAB.has(fichaT!) } : null,
+        modelTicker: modelT,
+        issues,
       };
     });
     out.sort((a, b) => a.company.localeCompare(b.company));
+
+    // Fichas cargadas que ninguna compañía del orden usa: la vista las ignora. Se listan para
+    // sumarlas al orden (si se quieren ver) o borrarlas (pestaña Fichas).
+    const nombreDe = new Map<string, string>();
+    for (const e of empresas) {
+      const t = normBBG(e.tickerBloomberg), nm = e.nombreChile?.trim() || e.nombreLatam?.trim();
+      if (t && nm && !nombreDe.has(t)) nombreDe.set(t, nm);
+    }
+    // Sólo las chilenas: una ficha de Latam (country_risk ≠ CL) no es un hueco, va sola a /latam.
+    const latamTickers = new Set(empresas.filter((e) => regionOfCountry(e.countryRisk) === "latam").map((e) => normBBG(e.tickerBloomberg)));
+    const fichasHuerfanas: FichaHuerfana[] = [...fichaMap.entries()]
+      .filter(([k]) => !claimed.has(k) && !latamTickers.has(k))
+      .map(([k, f]) => ({ ticker: f.ticker, nombre: nombreDe.get(k) ?? null, lastPeriod: f.lastPeriod, rows: f.rows }))
+      .sort((a, b) => a.ticker.localeCompare(b.ticker));
 
     // El otro lado del hueco: tickers del snapshot que ninguna fila de la vista consume.
     const wanted = new Set<string>();
@@ -152,7 +237,9 @@ export async function GET() {
         ocultas: out.filter((r) => r.status === "oculta").length,
         sinRetornos: out.filter((r) => r.status === "sin-retornos").length,
         sembradas: out.filter((r) => r.status === "sembrada").length,
+        conProblemas: out.filter((r) => r.issues.some((i) => i.level !== "info")).length,
       },
+      fichasHuerfanas,
       snapshotRows: snapRows.length,
       unusedReturns,
     });

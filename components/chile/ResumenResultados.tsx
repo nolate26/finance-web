@@ -11,6 +11,8 @@ import type { SsV1Company, SsV1Payload } from "@/app/api/chile/stock-selection-v
 import type { IndexMembershipPayload } from "@/app/api/chile/index-membership/route";
 import type { CarterasPayload } from "@/app/api/chile/carteras/route";
 import type { ResumenCompany, ResumenFlow, ResumenPayload } from "@/app/api/chile/resumen-resultados/route";
+import type { Region } from "@/lib/region";
+import { fxLooksWrong } from "@/lib/fxRange";
 
 // Chile → Resumen de Resultados. La foto de la temporada de resultados: entran sólo las
 // compañías que ya subieron su ficha del trimestre vigente (el más reciente de todas las
@@ -96,8 +98,19 @@ const PERIOD_PAIR: Record<SubTab, [keyof ResumenFlow, keyof ResumenFlow]> = {
  * rev0/rev1… son el par de la sub-pestaña (LTM, acumulado o trimestre); la valorización
  * (sólo en LTM) usa siempre el LTM.
  */
-function amountsOf(r: ResumenCompany, c: SsV1Company | null, ebitRaw: ResumenPayload["modelEbit"][string] | undefined, tc: number, sub: SubTab): Bag {
-  const conv = makeConv(tc);
+type Conv = (x: number | null | undefined, ccy: string | null | undefined) => number | null;
+
+/**
+ * Latam: cada ficha a USD con SU propio FX (celda C6 de la hoja: moneda local por USD). No hay
+ * un TC común porque cada compañía reporta en su moneda (BRL, MXN, …).
+ */
+const latamConv = (r: ResumenCompany): Conv => (x, ccy) => {
+  if (x == null || !isFinite(x)) return null;
+  if (ccy === "USD") return x;
+  return r.fx != null && r.fx > 0 ? x / r.fx : null;
+};
+
+function amountsOf(r: ResumenCompany, c: SsV1Company | null, ebitRaw: ResumenPayload["modelEbit"][string] | undefined, conv: Conv, sub: SubTab): Bag {
   const ccy = r.currency, ss = c?.ssCurrency ?? ccy, pj = c?.projCurrency ?? null;
   const F = r.flows;
   const [k0, k1] = PERIOD_PAIR[sub];
@@ -232,7 +245,11 @@ const SUB_TABS: { key: SubTab; label: string }[] = [
   { key: "trim", label: "Trimestre" },
 ];
 
-export default function ResumenResultados() {
+// region="latam": sólo fichas de compañías no chilenas (country_risk ≠ CL), con su propio
+// trimestre vigente. No hay Stock Selection Latam, así que sólo existe la página Resultados
+// (sin Valorización, índices ni fondos) y cada ficha se pasa a USD con su propio FX.
+export default function ResumenResultados({ region = "chile" }: { region?: Region }) {
+  const latam = region === "latam";
   const isPhone = usePhone();
   const [sub, setSub] = useState<SubTab>("ltm");
   const [view, setView] = useState<View>("res");
@@ -256,12 +273,12 @@ export default function ResumenResultados() {
     const id = ++reqId.current;
     setLoading(true); setError(null);
     try {
-      const rr: ResumenPayload & { error?: string } = await fetch("/api/chile/resumen-resultados").then((r) => r.json());
+      const rr: ResumenPayload & { error?: string } = await fetch(`/api/chile/resumen-resultados?region=${region}`).then((r) => r.json());
       if (rr.error) throw new Error(rr.error);
       if (id !== reqId.current) return;
       setRes(rr);
       if (!tcTouched.current && rr.fx) { setTc(rr.fx); setTcInput(String(rr.fx)); }
-      if (!rr.companies.length) return;
+      if (!rr.companies.length || latam) return; // Latam no tiene Stock Selection que cruzar
       const qs = `fy=${rr.fy}&q=${rr.q}`;
       const base: SsV1Payload & { error?: string } = await fetch(`/api/chile/stock-selection-v1?${qs}`).then((r) => r.json());
       if (id !== reqId.current) return;
@@ -275,13 +292,14 @@ export default function ResumenResultados() {
     } finally {
       if (id === reqId.current) { setLoading(false); setPricing(false); }
     }
-  }, []);
+  }, [region, latam]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
+    if (latam) return; // índices, carteras y orden son del universo chileno
     fetch("/api/chile/index-membership").then((r) => r.json()).then((d) => { if (!d.error) setMembership(d); }).catch(() => {});
     fetch("/api/chile/carteras").then((r) => r.json()).then((d) => { if (!d.error) setCarteras(d); }).catch(() => {});
     fetch("/api/chile/orden").then((r) => r.json()).then((d) => { if (!d.error) setOrden(d); }).catch(() => {});
-  }, []);
+  }, [latam]);
   const ord = useMemo(() => buildOrder(orden), [orden]);
 
   const ssByFicha = useMemo(() => {
@@ -297,15 +315,16 @@ export default function ResumenResultados() {
     if (!res) return { rows, unitMap };
     for (const r of res.companies) {
       const c = ssByFicha.get(r.ticker) ?? null;
-      const a = amountsOf(r, c, c?.modelTicker ? res.modelEbit[c.modelTicker] : undefined, tc, sub);
+      const conv = latam ? latamConv(r) : makeConv(tc);
+      const a = amountsOf(r, c, c?.modelTicker ? res.modelEbit[c.modelTicker] : undefined, conv, sub);
       const seriesMcaps = c ? c.series.map((s) => mcapOf(s, tc)) : [];
       const mcap = seriesMcaps.some((m) => m != null) ? seriesMcaps.reduce((acc: number, m) => acc + (m ?? 0), 0) : null;
       const whole = makeUnit(a, mcap);
-      const name = c?.company ?? r.ticker;
+      const name = c?.company ?? r.name ?? r.ticker;
       rows.push({
-        key: r.ticker, name, industria: c?.industria ?? null,
+        key: r.ticker, name, industria: c?.industria ?? r.industria ?? null,
         section: c ? ord.sectionIdx(c.company) : Number.MAX_SAFE_INTEGER,
-        href: `/chile?tab=last-ficha&ticker=${encodeURIComponent(fullBBG(r.fullTicker))}`,
+        href: `/${latam ? "latam" : "chile"}?tab=last-ficha&ticker=${encodeURIComponent(fullBBG(r.fullTicker))}`,
         v: finish(whole),
       });
       if (!c) continue;
@@ -318,7 +337,7 @@ export default function ResumenResultados() {
     }
     rows.sort((x, y) => ord.orderIdx(x.name) - ord.orderIdx(y.name) || x.name.localeCompare(y.name));
     return { rows, unitMap };
-  }, [res, ssByFicha, tc, ord, sub]);
+  }, [res, ssByFicha, tc, ord, sub, latam]);
 
   // Índices (peso de index_membership) y fondos (acciones en cartera / acciones de la unidad).
   const aggs = useMemo<AggRow[]>(() => {
@@ -385,11 +404,11 @@ export default function ResumenResultados() {
 
   const pendingNames = useMemo(() => (res?.pending ?? []).map((p) => {
     const c = ss?.companies.find((x) => x.fichaTicker === p.ticker);
-    return { ...p, name: c?.company ?? p.ticker };
+    return { ...p, name: c?.company ?? p.name ?? p.ticker };
   }), [res, ss]);
 
   // Acumulado y Trimestre sólo tienen la página de Resultados (la valorización es LTM).
-  const effView: View = sub === "ltm" ? view : "res";
+  const effView: View = sub === "ltm" && !latam ? view : "res";
   const allGroups = res ? groupsFor(effView, res, sub) : [];
   // Teléfono: un grupo por vez; si el elegido no existe en esta sub-pestaña, el primero.
   const phoneSel = allGroups.some((g) => g.id === phoneGrp) ? phoneGrp! : allGroups[0]?.id;
@@ -438,12 +457,12 @@ export default function ResumenResultados() {
               <div style={{ fontSize: 11.5, color: TEXT2, marginTop: 3, fontFamily: FONT_SECONDARY }}>
                 <b style={{ color: TEXT1 }}>{res.companies.length}</b> compañías reportaron {res.label}
                 {res.pending.length ? <> · <b style={{ color: PATRIA.orange }}>{res.pending.length}</b> pendientes</> : null}
-                {" "}· USD millones (CLP ÷ FX)
+                {" "}· {latam ? "USD millones (cada ficha ÷ su propio FX)" : "USD millones (CLP ÷ FX)"}
               </div>
             )}
           </div>
-          {/* FX: el mismo recuadro destacado de Last Ficha, pero editable. */}
-          <div style={{ fontFamily: FONT_SECONDARY }} title="Todos los montos en CLP se dividen por este FX. Por defecto, el FX de las fichas del trimestre (celda C6 de la hoja).">
+          {/* FX: el mismo recuadro destacado de Last Ficha, pero editable. Latam: cada ficha usa el suyo. */}
+          {!latam && <div style={{ fontFamily: FONT_SECONDARY }} title="Todos los montos en CLP se dividen por este FX. Por defecto, el FX de las fichas del trimestre (celda C6 de la hoja).">
             <div style={{ fontSize: 10.5, fontWeight: 700, color: TEXT1, marginBottom: 3 }}>
               FX usado · CLP por USD
               {res?.fx != null && tc !== res.fx && (
@@ -460,7 +479,7 @@ export default function ResumenResultados() {
             <span style={{ marginLeft: 8, fontSize: 10.5, color: TEXT3 }}>
               {res?.fx != null && tc === res.fx ? `FX de las fichas ${res.labels.q}` : "editado a mano"}
             </span>
-          </div>
+          </div>}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           {pricing && <span style={{ fontSize: 11, color: TEXT3 }}>Trayendo precios…</span>}
@@ -502,7 +521,7 @@ export default function ResumenResultados() {
       {res && res.companies.length > 0 && <>
         {/* Resultados (página 1 de la hoja) / Valorización (página 2): sólo en LTM */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-          {sub === "ltm" && <div style={{ ...ctrlBox, padding: 2, gap: 0 }}>
+          {sub === "ltm" && !latam && <div style={{ ...ctrlBox, padding: 2, gap: 0 }}>
             {([["res", "Resultados"], ["val", "Valorización"]] as const).map(([k, label]) => (
               <button key={k} onClick={() => { setView(k); setPhoneGrp(null); }}
                 style={{ padding: "4px 12px", fontSize: 12, fontWeight: 700, border: "none", borderRadius: 4, cursor: "pointer", background: view === k ? PATRIA.kingBlue : "transparent", color: view === k ? "#fff" : TEXT2 }}>
@@ -586,14 +605,38 @@ export default function ResumenResultados() {
           </table>
         </div>
 
-        <Methodology p={res} tc={tc} />
+        {latam && <FxLatam companies={res.companies} />}
+        <Methodology p={res} tc={tc} latam={latam} />
       </>}
     </div>
   );
 }
 
+// ── Latam: el FX con que se convirtió cada ficha, a la vista ──────────────────
+// Sin TC común, un FX mal puesto en la hoja (celda C6) deja a esa compañía mal convertida y
+// no hay otra forma de notarlo. Se marca el FX que no parece de su moneda (lib/fxRange).
+function FxLatam({ companies }: { companies: ResumenCompany[] }) {
+  const local = companies.filter((c) => c.currency !== "USD");
+  if (!local.length) return null;
+  return (
+    <div style={{ marginTop: 10, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", fontSize: 11, color: TEXT2, fontFamily: FONT_SECONDARY }}>
+      <span style={{ fontWeight: 700, color: TEXT1 }}>FX por ficha:</span>
+      {local.map((c) => {
+        const bad = fxLooksWrong(c.currency, c.fx);
+        return (
+          <span key={c.ticker}
+            title={bad ? `El FX de la ficha (${c.fx ?? "vacío"}) no parece ${c.currency} por USD: revisá la celda C6 de la hoja y volvé a subirla.` : `${c.currency} ÷ ${c.fx}`}
+            style={{ padding: "1px 8px", borderRadius: 999, border: `1px solid ${bad ? NEG : BORDER}`, background: bad ? "rgba(248,72,94,0.08)" : "#fff", color: bad ? NEG : TEXT1, fontWeight: bad ? 700 : 400 }}>
+            {c.name ?? c.ticker} · {c.currency} {c.fx != null ? c.fx.toLocaleString("en-US") : "—"}{bad ? " ⚠" : ""}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 // ── Metodología: cerrada por defecto, un clic la abre ──────────────────────────
-function Methodology({ p, tc }: { p: ResumenPayload; tc: number }) {
+function Methodology({ p, tc, latam = false }: { p: ResumenPayload; tc: number; latam?: boolean }) {
   const [open, setOpen] = useState(false);
   const L = p.labels;
   type Item = { k: string; f?: string; v: string };
@@ -628,7 +671,9 @@ function Methodology({ p, tc }: { p: ResumenPayload; tc: number }) {
       { k: "Div Yield 2026E", f: "Payout × Utilidad 2026E / MKT Cap", v: "" },
     ] },
     { title: "Moneda y agregados", items: [
-      { k: "Moneda", f: `CLP ÷ ${tc.toLocaleString("en-US")}`, v: "Todo en USD millones. Las fichas en USD quedan tal cual. El FX se edita arriba." },
+      latam
+        ? { k: "Moneda", f: "moneda local ÷ FX de cada ficha", v: "Todo en USD millones. Cada compañía se convierte con el FX de su propia hoja (celda C6) del trimestre; las fichas en USD quedan tal cual." }
+        : { k: "Moneda", f: `CLP ÷ ${tc.toLocaleString("en-US")}`, v: "Todo en USD millones. Las fichas en USD quedan tal cual. El FX se edita arriba." },
       { k: "Índices", f: "Σ (compañía × peso)", v: "Peso de la membresía (1 = la compañía entera)." },
       { k: "Fondos", f: "Σ (compañía × acciones en cartera / acciones)", v: "La fracción de la compañía que tiene el fondo, por serie." },
       { k: "Ratios agregados", f: "Σ numerador / Σ denominador", v: "Nunca promedio de ratios. Cada compañía entra a un ratio sólo si tiene sus dos términos, y sólo suman las que ya reportaron (columna “x/y reportaron”)." },

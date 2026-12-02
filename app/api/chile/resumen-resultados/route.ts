@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normBBG } from "@/lib/bbg";
 import { qKey, loadModelPicks } from "@/lib/ssFichaModel";
+import { parseRegion, loadMaestraByTicker } from "@/lib/region";
 
 export const dynamic = "force-dynamic";
 
@@ -37,11 +38,14 @@ export interface ResumenFlow {
 export interface ResumenCompany {
   ticker: string;          // normBBG ("ANDINAB CI"), el mismo que SsV1Company.fichaTicker
   fullTicker: string;      // tal como está en la ficha ("ANDINAB CI EQUITY")
-  currency: "CLP" | "USD";
+  name: string | null;     // nombre en la maestra (Latam no tiene Stock Selection de donde sacarlo)
+  industria: string | null;
+  currency: string;        // moneda de la ficha: CLP / USD en Chile; BRL, MXN… en Latam
+  fx: number | null;       // FX de la ficha en el trimestre n (moneda local por USD)
   taxRate: number | null;  // "Tax Rate for ROIC" (decimal) del trimestre n
   flows: Record<ResumenMetric, ResumenFlow>;
 }
-export interface ResumenPending { ticker: string; fullTicker: string; lastLabel: string }
+export interface ResumenPending { ticker: string; fullTicker: string; lastLabel: string; name: string | null }
 export interface ResumenPayload {
   fy: number; q: number;
   label: string;           // "3Q 2026"
@@ -61,22 +65,28 @@ const emptySeries = (): Series => ({ A: new Map(), Q: new Map(), L: new Map(), Y
 
 export async function GET(request: NextRequest) {
   try {
-    const [rows, picks] = await Promise.all([
+    // ?region=chile (default) | latam — por country_risk de la maestra (lib/region). Cada región
+    // tiene su propio trimestre vigente: una ficha brasileña no reinicia la temporada chilena.
+    const region = parseRegion(request.nextUrl.searchParams.get("region"));
+    const [allRows, picks, maestra] = await Promise.all([
       prisma.fichaStatement.findMany({
         where: { OR: [...METRICS, TAX].map(({ section, line }) => ({ section, line })) },
         select: { ticker: true, currency: true, fx: true, periodType: true, year: true, quarter: true, section: true, line: true, value: true },
       }),
       loadModelPicks([2026, 2027]),
+      loadMaestraByTicker(),
     ]);
+    const rows = allRows.filter((r) => (maestra.get(normBBG(r.ticker) ?? "")?.region ?? "chile") === region);
 
     const metricOf = new Map<string, string>(METRICS.map((m) => [`${m.section}|${m.line}`, m.metric]));
-    interface Co { fullTicker: string; currency: "CLP" | "USD"; m: Map<string, Series>; lastQ: number }
+    interface Co { fullTicker: string; currency: string; m: Map<string, Series>; lastQ: number; fxByQ: Map<number, number> }
     const byTicker = new Map<string, Co>();
     for (const r of rows) {
       const k = normBBG(r.ticker);
       if (!k) continue;
       let co = byTicker.get(k);
-      if (!co) { co = { fullTicker: r.ticker, currency: r.currency === "USD" ? "USD" : "CLP", m: new Map(), lastQ: 0 }; byTicker.set(k, co); }
+      if (!co) { co = { fullTicker: r.ticker, currency: (r.currency || "CLP").trim().toUpperCase(), m: new Map(), lastQ: 0, fxByQ: new Map() }; byTicker.set(k, co); }
+      if (r.periodType === "Q" && Number(r.fx) > 0) co.fxByQ.set(qKey(r.year, r.quarter), Number(r.fx));
       const metric = r.section === TAX.section && r.line === TAX.line ? "tax" : metricOf.get(`${r.section}|${r.line}`);
       if (!metric) continue;
       let s = co.m.get(metric);
@@ -130,7 +140,7 @@ export async function GET(request: NextRequest) {
     const fxCount = new Map<number, number>();
     for (const [ticker, co] of byTicker) {
       if (co.lastQ < nKey) {
-        if (co.lastQ) pending.push({ ticker, fullTicker: co.fullTicker, lastLabel: `${co.lastQ % 10}Q ${Math.floor(co.lastQ / 10)}` });
+        if (co.lastQ) pending.push({ ticker, fullTicker: co.fullTicker, lastLabel: `${co.lastQ % 10}Q ${Math.floor(co.lastQ / 10)}`, name: maestra.get(ticker)?.name ?? null });
         continue;
       }
       // Reportó el trimestre: alguna línea de flujo tiene el trimestre n.
@@ -143,8 +153,11 @@ export async function GET(request: NextRequest) {
           : { ltm: null, ltmPrev: null, ytd: null, ytdPrev: null, q: null, qPrev: null };
       }
       const tax = co.m.get("tax");
+      const info = maestra.get(ticker);
       companies.push({
         ticker, fullTicker: co.fullTicker, currency: co.currency,
+        name: info?.name ?? null, industria: info?.industria ?? null,
+        fx: co.fxByQ.get(nKey) ?? null,
         taxRate: tax ? tax.Q.get(nKey) ?? tax.L.get(nKey) ?? null : null,
         flows,
       });

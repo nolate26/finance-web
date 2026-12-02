@@ -6,7 +6,7 @@ import { OVERRIDE_FIELD_KEYS } from "@/lib/ssOverrideFields";
 // necesita mostrar qué filas está reescribiendo (y Next no deja exportarlo desde acá).
 import { fixYahooTicker } from "@/lib/yahooTickerFixes";
 import { normBBG } from "@/lib/bbg";
-import { norm, cleanBBG, NAME_OVERRIDES, SERIES_NAMES } from "@/lib/ssHomologacion";
+import { norm, cleanBBG, candidateRows, SERIES_NAMES } from "@/lib/ssHomologacion";
 import { TRACK_RECORD } from "@/lib/securityAliases";
 import {
   qKey, hasPeriod, loadFichaFunds, loadModelPicks, modelScale, recLabel,
@@ -320,8 +320,7 @@ export async function GET(request: NextRequest) {
     const empByName = (key: string): EmpRow | null => byName.get(norm(key))?.[0] ?? null;
     const resolveName = (company: string): ResolvedName | null => {
       const key = norm(company);
-      let rows = byName.get(key);
-      if ((!rows || !rows.length) && NAME_OVERRIDES[key]) rows = byName.get(NAME_OVERRIDES[key]);
+      const rows = candidateRows(byName, key);
       if (!rows || !rows.length) return null;
       const scored = rows.map((r) => { const y = yahooOf(r); return { r, y, score: y ? (/\.SN$/i.test(y) ? 2 : 1) : 0 }; });
       scored.sort((a, b) => b.score - a.score);
@@ -516,24 +515,10 @@ export async function GET(request: NextRequest) {
       const raw = [resolved.tickerBBG, sn ? empByName(sn.A)?.tickerBloomberg : null, sn ? empByName(sn.B)?.tickerBloomberg : null];
       return [...new Set(raw.map((t) => normBBG(t)).filter((t): t is string => !!t))];
     };
-    // Compañías con ficha que no están en el universo: entran con su nombre de la maestra.
-    const claimed = new Set<string>();
-    for (const name of universo) {
-      const r = resolveName(name);
-      if (r) for (const t of tickerCandidates(name, r)) claimed.add(t);
-    }
-    const nameByBbg = new Map<string, string>();
-    for (const e of empresas) {
-      const t = normBBG(e.tickerBloomberg), nm = e.nombreChile?.trim() || e.nombreLatam?.trim();
-      if (t && nm && !nameByBbg.has(t)) nameByBbg.set(t, nm);
-    }
-    const extraTicker = new Map<string, string>(); // norm(nombre) → ticker de su ficha
-    for (const t of fichaFunds.keys()) {
-      const nm = claimed.has(t) ? null : nameByBbg.get(t);
-      if (!nm || seen.has(norm(nm))) continue;
-      seen.add(norm(nm)); extraTicker.set(norm(nm), t);
-      universo.push(nm);
-    }
+    // Una ficha cargada NO suma la compañía a la vista: el universo es sólo el orden (+ sembradas).
+    // Antes las fichas fuera del orden entraban solas (así aparecieron Ecorodovias, Embraer y Tres
+    // Tentos). Ahora Admin Issues → Filas las lista como "fichas fuera del orden" para sumarlas
+    // a mano o borrarlas.
 
     const companies: SsV1Company[] = [];
     // Moneda de cotización según la maestra, para cuando Yahoo no la manda. Pasa en los
@@ -550,8 +535,6 @@ export async function GET(request: NextRequest) {
       if (resolved.moneda) monedaListado.set(k, resolved.moneda.trim().toUpperCase());
 
       const cands = tickerCandidates(companyName, resolved);
-      const extra = extraTicker.get(k);
-      if (extra && !cands.includes(extra)) cands.push(extra);
 
       // ── Fundamentales: ficha del período n, o vacío ──
       const fichaTicker = cands.find((t) => fichaFunds.has(t)) ?? null;
@@ -595,16 +578,20 @@ export async function GET(request: NextRequest) {
       // índices y fondos: se van completando a medida que se cargan las fichas.
       const sharesTotal = latestOf(f.metrics.get("shares"));
 
-      // ¿Doble serie? Requiere mapeo de nombres de serie + shares A/B de la ficha.
+      // ¿Doble serie? Basta con el mapeo de nombres de serie y que ambas clases existan en la
+      // maestra: las filas A/B se muestran (precio, retornos, Rec) aunque la ficha todavía no
+      // traiga las acciones de cada serie — sin ellas el M.Cap queda vacío hasta que llegue la
+      // ficha o se carguen a mano (override sharesA/sharesB). Antes exigía las acciones, y una
+      // dual sin ficha (SQM) caía a una sola fila con el ticker de la compañía.
       // Ticker Yahoo y BBG por serie salen de empresas_industrias_v2 (fila de cada clase).
       const sn = SERIES_NAMES[k];
+      const rowA = sn ? empByName(sn.A) : null, rowB = sn ? empByName(sn.B) : null;
       const sharesA = latestOf(f.sharesSeries.get("A"));
       const sharesB = latestOf(f.sharesSeries.get("B"));
-      const dual = !!sn && sharesA != null && sharesB != null;
+      const dual = !!sn && !!rowA && !!rowB;
 
       let series: SsV1Series[];
       if (dual) {
-        const rowA = empByName(sn.A), rowB = empByName(sn.B);
         series = [
           { label: "A", bbg: cleanBBG(rowA?.tickerBloomberg), yahooTicker: rowA ? yahooOf(rowA) : null, shares: sharesA },
           { label: "B", bbg: cleanBBG(rowB?.tickerBloomberg), yahooTicker: rowB ? yahooOf(rowB) : null, shares: sharesB },

@@ -12,11 +12,28 @@ export const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().re
 /** "CAP CI Equity" → "CAP CI" (conserva mayúsculas/minúsculas originales). */
 export const cleanBBG = (t: string | null | undefined) => (t ? t.replace(/\s+EQUITY$/i, "").trim() : null);
 
-// Nombres del universo de Stock Selection que no calzan con ninguna fila de empresas_industrias_v2
-// y se redirigen a mano. Clave y valor van normalizados.
+// Nombres del universo de Stock Selection que se redirigen a mano a una fila de
+// empresas_industrias_v2 (por nombre_chile). Clave y valor van normalizados.
+//
+// GANAN sobre el calce directo: nombre_latam no es único y un nombre de compañía puede calzar
+// con varias filas de tickers distintos. "Soquimich" calza con SOQUIC (Soquicom), SQM/A, SQM/B
+// y SQM US; sin el override el desempate elegía SOQUIC y Soquimich salía con el ticker de
+// Soquicom. Lo mismo Embonor (EMBONOA / EMBONOB).
 export const NAME_OVERRIDES: Record<string, string> = {
   aguas: "aguas-a", andina: "andina-b", "las condes": "clinica las condes", potasios: "potasios-b",
+  soquimich: "sqm-b", embonor: "embonor-b",
 };
+
+/**
+ * Filas candidatas de la maestra para un nombre del universo: primero el override (si apunta a
+ * algo), después el calce directo. Lo usan la vista, el panel de admin y la carga de carteras.
+ */
+export function candidateRows<T>(byName: Map<string, T[]>, key: string): T[] | undefined {
+  const o = NAME_OVERRIDES[key];
+  const viaOverride = o ? byName.get(o) : undefined;
+  if (viaOverride?.length) return viaOverride;
+  return byName.get(key);
+}
 
 // Compañías de doble serie (A/B): nombre_chile de cada serie en empresas_industrias_v2.
 // El ticker Yahoo y BBG por serie se sacan de esa tabla (no se hardcodean).

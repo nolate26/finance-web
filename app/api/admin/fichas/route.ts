@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin, getSessionUser } from "@/lib/auth";
 import { normBBG } from "@/lib/bbg";
 import { logAdminChanges, ENTITY } from "@/lib/adminLog";
+import { regionOfCountry, type Region } from "@/lib/region";
+import { fxLooksWrong } from "@/lib/fxRange";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +25,7 @@ export const dynamic = "force-dynamic";
 export interface FichaAdminRow {
   ticker: string;
   name: string | null;           // nombre en la maestra; null = no está
+  region: Region;                // dónde se ve: Chile (country_risk CL) o Latam (el resto)
   status: "ok" | "warn" | "error";
   issues: string[];
   currency: string | null;
@@ -69,20 +72,24 @@ export async function GET() {
         SELECT ticker, COUNT(*)::int AS n, MAX(updated_at) AS upd FROM ficha_kpis GROUP BY ticker`,
       prisma.$queryRaw<{ ticker: string; n: number }[]>`
         SELECT ticker, COUNT(*)::int AS n FROM ficha_comments GROUP BY ticker`,
-      prisma.empresasIndustriasV2.findMany({ select: { tickerBloomberg: true, nombreChile: true, nombreLatam: true } }),
+      prisma.empresasIndustriasV2.findMany({ select: { tickerBloomberg: true, nombreChile: true, nombreLatam: true, countryRisk: true } }),
     ]);
 
     const names = new Map<string, string>();
+    const regions = new Map<string, Region>();
     for (const e of emp) {
       const k = normBBG(e.tickerBloomberg), nm = (e.nombreChile?.trim() || e.nombreLatam?.trim())?.replace(/-[AB]$/i, "");
-      if (k && !names.has(k)) names.set(k, nm || k);
+      if (k && !names.has(k)) { names.set(k, nm || k); regions.set(k, regionOfCountry(e.countryRisk)); }
     }
 
     const stBy = new Map(st.map((r) => [r.ticker, r]));
     const kpBy = new Map(kp.map((r) => [r.ticker, r]));
     const cmBy = new Map(cm.map((r) => [r.ticker, r.n]));
     const tickers = [...new Set([...stBy.keys(), ...kpBy.keys(), ...cmBy.keys()])];
-    const newestQ = Math.max(-1, ...st.map((r) => r.qmax ?? -1));
+    // "Atrasada" se mide dentro de su región: cada una tiene su propia temporada.
+    const regionOf = (t: string): Region => regions.get(normBBG(t) ?? t) ?? "chile";
+    const newestByRegion = new Map<Region, number>();
+    for (const r of st) newestByRegion.set(regionOf(r.ticker), Math.max(newestByRegion.get(regionOf(r.ticker)) ?? -1, r.qmax ?? -1));
 
     // Misma compañía bajo dos tickers distintos.
     const byNorm = new Map<string, string[]>();
@@ -104,11 +111,15 @@ export async function GET() {
       else {
         const missing = CORE_LINES.filter((l) => !(s.core ?? []).includes(l));
         if (missing.length) warns.push(`Faltan líneas: ${missing.join(", ")}`);
-        if (s.qmax != null && s.qmax < newestQ) warns.push(`Atrasada: llega a ${qLabel(s.qmax)} y la más nueva a ${qLabel(newestQ)}`);
+        const newestQ = newestByRegion.get(regionOf(t)) ?? -1;
+        if (s.qmax != null && s.qmax < newestQ) warns.push(`Atrasada: llega a ${qLabel(s.qmax)} y la más nueva de ${regionOf(t) === "latam" ? "Latam" : "Chile"} a ${qLabel(newestQ)}`);
+        const fxN = s.fx == null ? null : Number(s.fx);
+        if (fxLooksWrong(s.cur, fxN)) warns.push(`FX ${fxN ?? "vacío"} no parece ${s.cur} por USD: revisá la celda C6 de la hoja`);
       }
       const upd = [s?.upd, k?.upd].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0];
       return {
         ticker: t, name,
+        region: regions.get(norm) ?? "chile",
         status: errors.length ? "error" : warns.length ? "warn" : "ok",
         issues: [...errors, ...warns],
         currency: s?.cur ?? null,
