@@ -576,7 +576,11 @@ export async function GET(request: NextRequest) {
       // Acciones: SÓLO de la ficha (decisión del usuario al eliminar stock_selection_v1). Sin
       // ficha no hay acciones, y con eso no hay M.Cap, múltiplos ni peso en los agregados de
       // índices y fondos: se van completando a medida que se cargan las fichas.
-      const sharesTotal = latestOf(f.metrics.get("shares"));
+      // Si la ficha trae sólo "# Shares (mn) A/B" (sin la línea total), el total es A + B: sin
+      // él las series no se pueden repartir.
+      const sAB = [latestOf(f.sharesSeries.get("A")), latestOf(f.sharesSeries.get("B"))];
+      const sharesTotal = latestOf(f.metrics.get("shares"))
+        ?? (sAB[0] != null && sAB[1] != null ? sAB[0] + sAB[1] : null);
 
       // ¿Doble serie? Basta con el mapeo de nombres de serie y que ambas clases existan en la
       // maestra: las filas A/B se muestran (precio, retornos, Rec) aunque la ficha todavía no

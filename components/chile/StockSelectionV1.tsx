@@ -279,6 +279,16 @@ export function buildUnitByTicker(companies: SsV1Company[]): Map<string, TickerU
 const dividendosOf = (a: Alloc): number | null =>
   a.payout != null && a.util26Usd != null ? Math.max(a.payout * a.util26Usd, 0) : null;
 
+/**
+ * Fracción de la compañía que corresponde a una serie A/B (acciones de la serie / acciones
+ * totales), para repartir sus números: fundamentales y proyecciones del modelo. Las acciones
+ * salen SÓLO de la ficha ("# Shares (mn) A/B") o de un override sharesA/sharesB. Sin ellas
+ * → null: la serie queda vacía (no 0) hasta que el analista suba la ficha.
+ */
+export function seriesWeight(s: SsV1Series, c: SsV1Company): number | null {
+  return s.shares != null && c.sharesTotal ? s.shares / c.sharesTotal : null;
+}
+
 export function mcapOf(s: SsV1Series, tc: number): number | null {
   if (s.price == null || s.shares == null) return null;
   const raw = s.price * s.shares;
@@ -320,10 +330,13 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
       [conv(c.ebitda2027E, pj),     conv(c.ebitda2026E, pj)],
     ),
   };
-  const scaleAlloc = (w: number): Alloc => {
+  // w = null: la serie no tiene acciones (no hay ficha con "# Shares (mn) A/B" ni override),
+  // así que no se puede prorratear → celdas vacías. Antes se usaba w = 0 y la serie mostraba
+  // ceros (Aguas), que parecen un dato real.
+  const scaleAlloc = (w: number | null): Alloc => {
     const out = {} as Alloc;
     (Object.keys(whole) as (keyof Alloc)[]).forEach((k) => {
-      out[k] = k === "payout" ? whole[k] : whole[k] == null ? null : (whole[k] as number) * w;
+      out[k] = k === "payout" ? whole[k] : whole[k] == null || w == null ? null : (whole[k] as number) * w;
     });
     return out;
   };
@@ -359,7 +372,7 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
   // Series A/B (prorateadas por acciones). Cada serie es también una unidad agregable.
   const seriesUnits: UnitEntry[] = [];
   const series: DisplayRow[] = c.series.map((s, i) => {
-    const w = s.shares != null && c.sharesTotal ? s.shares / c.sharesTotal : 0;
+    const w = seriesWeight(s, c);
     const sAlloc = scaleAlloc(w);
     const v = withPriceFields(computeV(seriesMcaps[i], sAlloc), s);
     seriesUnits.push({ key: `${base}-${s.label.toLowerCase()}`, u: { alloc: sAlloc, mcap: seriesMcaps[i], dividendos: dividendosOf(sAlloc) } });

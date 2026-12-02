@@ -6,7 +6,7 @@ import { RefreshCw } from "lucide-react";
 import { usePhone } from "@/lib/useBreakpoint";
 import { PATRIA, FONT_PRIMARY, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
 import { normName, buildOrder, type OrdenPayload } from "@/lib/chileCompanyOrder";
-import { buildUnitByTicker, makeConv, mcapOf, toUnitKey } from "./StockSelectionV1";
+import { buildUnitByTicker, makeConv, mcapOf, seriesWeight, toUnitKey } from "./StockSelectionV1";
 import type { SsV1Company, SsV1Payload } from "@/app/api/chile/stock-selection-v1/route";
 import type { IndexMembershipPayload } from "@/app/api/chile/index-membership/route";
 import type { CarterasPayload } from "@/app/api/chile/carteras/route";
@@ -331,7 +331,7 @@ export default function ResumenResultados({ region = "chile" }: { region?: Regio
       const base = normName(c.company);
       unitMap.set(base, whole);
       if (c.dual) c.series.forEach((s, i) => {
-        const w = s.shares != null && c.sharesTotal ? s.shares / c.sharesTotal : 0;
+        const w = seriesWeight(s, c) ?? 0;
         unitMap.set(`${base}-${s.label.toLowerCase()}`, makeUnit(a, seriesMcaps[i], w));
       });
     }
