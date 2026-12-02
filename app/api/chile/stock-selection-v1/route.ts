@@ -551,7 +551,13 @@ export async function GET(request: NextRequest) {
       };
 
       // ── Proyecciones / payout / Rec / TP: último modelo del analista ──
-      const modelTicker = cands.find((t) => modelPicks.has(t)) ?? null;
+      // Doble serie: el analista puede tener un modelo por serie (SQM/A y SQM/B, POTASIOA y
+      // POTASIOB). Manda el MÁS RECIENTE entre los tickers de la compañía; con la misma fecha
+      // gana el orden de `cands` (ticker de la compañía, después A, después B).
+      const modelTicker = cands
+        .filter((t) => modelPicks.has(t))
+        .reduce<string | null>((best, t) =>
+          best == null || modelPicks.get(t)!.updateDate > modelPicks.get(best)!.updateDate ? t : best, null);
       const model: ModelPick | null = modelTicker ? modelPicks.get(modelTicker)! : null;
       const projSource: SsV1Company["projSource"] = model ? "model" : "none";
       // Escala del modelo medida contra el año reportado de la compañía (ver modelScale).

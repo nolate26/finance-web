@@ -87,7 +87,7 @@ export async function GET() {
       prisma.fichaStatement.findMany({
         where: { line: { in: ["# Shares (mn) A", "# Shares (mn) B"] } }, distinct: ["ticker"], select: { ticker: true },
       }).catch(() => []),
-      prisma.modelHeader.findMany({ distinct: ["ticker"], select: { ticker: true } }).catch(() => []),
+      prisma.modelHeader.groupBy({ by: ["ticker"], _max: { updateDate: true } }).catch(() => []),
     ]);
 
     type Emp = (typeof empresas)[number];
@@ -116,7 +116,12 @@ export async function GET() {
       fichaMap.set(k, { ticker: f.ticker, lastPeriod: f._max.periodEnd?.toISOString().slice(0, 10) ?? "—", rows: f._count._all });
     }
     const fichaConAB = new Set(fichaAB.map((f) => normBBG(f.ticker)).filter(Boolean) as string[]);
-    const modelSet = new Set(modelRows.map((m) => normBBG(m.ticker)).filter(Boolean) as string[]);
+    // ticker del modelo → fecha de su última versión (para elegir el más reciente, como la vista).
+    const modelDate = new Map<string, number>();
+    for (const m of modelRows) {
+      const k = normBBG(m.ticker), d = m._max.updateDate?.getTime() ?? 0;
+      if (k && d >= (modelDate.get(k) ?? -1)) modelDate.set(k, d);
+    }
     const claimed = new Set<string>(); // tickers de ficha/modelo que alguna compañía del orden usa
 
     const hiddenMap = new Map(hiddenRows.map((h) => [h.company, h]));
@@ -153,7 +158,9 @@ export async function GET() {
       for (const t of cands) claimed.add(t);
       const fichaT = cands.find((t) => fichaMap.has(t)) ?? null;
       const fichaInfo = fichaT ? fichaMap.get(fichaT)! : null;
-      const modelT = cands.find((t) => modelSet.has(t)) ?? null;
+      const modelT = cands
+        .filter((t) => modelDate.has(t))
+        .reduce<string | null>((best, t) => (best == null || modelDate.get(t)! > modelDate.get(best)! ? t : best), null);
 
       // ── Diagnóstico ──
       const issues: SsRowIssue[] = [];
