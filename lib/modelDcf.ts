@@ -3,15 +3,17 @@
  *
  *   Empresas (FCFF a WACC), armado desde el EBIT:
  *     Revenue × EBIT Mg = EBIT → NOPAT = EBIT × (1 − t)
- *     FCFF = NOPAT + D&A − Capex − Var WK
+ *     FCFF = NOPAT + D&A − Capex + Asset sales − Var WK
  *     EV − deuda neta − minoritarios (del año base) = patrimonio
  *   Bancos (DDM a Ke): flujo = dividendos + recompras; ya es patrimonio.
  *
  *   Perpetuidad (al cierre del último año) = flujo terminal × (1 + g) / (r − g)
  *
- * Convención de la planilla del equipo: se valora al 31-dic del AÑO BASE (el anterior al
- * primer año de flujo) y cada año se descuenta por su período entero, (1 + r)^−(año − base).
- * Por defecto el año en curso queda fuera (ya está casi corrido) y el año base es el actual.
+ * Se valora a HOY: cada flujo cae el 31-dic de su año y se descuenta por la fracción de año
+ * que falta hasta ahí, (1 + r)^−(días / 365), como la TIR (XIRR). Si el primer flujo es el
+ * año en curso, entra sólo la parte que queda por correr (flujo × días restantes / 365): lo
+ * ya corrido está en la deuda neta de hoy. Por defecto el año en curso queda fuera y el
+ * primer flujo es el año siguiente completo.
  *
  * Como la TIR, se calcula sobre AGREGADOS en la escala de los financials y el precio por
  * acción sale por razón contra el market cap efectivo:
@@ -27,7 +29,7 @@ export interface DcfYearInput {
 export interface DcfParams {
   rate:           number;                    // WACC (empresas) o Ke (bancos), decimal
   growth:         number;                    // crecimiento terminal g, decimal
-  baseYear:       number;                    // se valora al 31-dic de este año
+  asOf:           Date;                      // fecha de valoración (hoy)
   flowOverrides?: Record<number, number>;    // año → flujo editado
   terminalFlow:   number | null;             // flujo base de la perpetuidad (año N)
   bridge:         number;                    // EV → patrimonio: deuda neta + minoritarios (0 en bancos)
@@ -36,10 +38,12 @@ export interface DcfParams {
 }
 
 export interface DcfFlow {
-  year:   number;
-  period: number;   // año − año base
-  flow:   number;
-  edited: boolean;
+  year:     number;
+  period:   number;   // años desde hoy hasta el 31-dic del año (días / 365)
+  fraction: number;   // parte del año que entra (< 1 sólo en el año en curso)
+  fullFlow: number;   // flujo del año completo (con edición)
+  flow:     number;   // flujo que entra = fullFlow × fraction
+  edited:   boolean;
   df:     number;   // factor de descuento
   pv:     number;
 }
@@ -55,6 +59,14 @@ export interface DcfResult {
   upside:    number | null;   // vs refPrice
   tvShare:   number | null;   // peso de la perpetuidad en el valor total
   issue:     string | null;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Años (días / 365) desde `asOf` hasta el 31-dic de `year`; 0 si ya pasó. */
+export function yearsUntilEnd(year: number, asOf: Date): number {
+  const today = Date.UTC(asOf.getFullYear(), asOf.getMonth(), asOf.getDate());
+  return Math.max(0, Math.round((Date.UTC(year, 11, 31) - today) / DAY_MS) / 365);
 }
 
 /** Años proyectados utilizables: consecutivos desde el primero, mientras tengan flujo. */
@@ -74,11 +86,13 @@ export function computeModelDcf(years: DcfYearInput[], p: DcfParams): DcfResult 
   if (years.length === 0) return empty("El modelo no tiene años proyectados con flujo.");
 
   const flows: DcfFlow[] = years.map(y => {
-    const ov     = p.flowOverrides?.[y.year];
-    const flow   = ov ?? y.flow ?? 0;
-    const period = y.year - p.baseYear;
-    const df     = Math.pow(1 + p.rate, -period);
-    return { year: y.year, period, flow, edited: ov !== undefined, df, pv: flow * df };
+    const ov       = p.flowOverrides?.[y.year];
+    const fullFlow = ov ?? y.flow ?? 0;
+    const period   = yearsUntilEnd(y.year, p.asOf);
+    const fraction = Math.min(1, period);
+    const flow     = fullFlow * fraction;
+    const df       = Math.pow(1 + p.rate, -period);
+    return { year: y.year, period, fraction, fullFlow, flow, edited: ov !== undefined, df, pv: flow * df };
   });
   const pvFlows = flows.reduce((s, f) => s + f.pv, 0);
 
@@ -118,15 +132,18 @@ export interface FcffYearInput {
   taxRate:  number | null;   // decimal
   da:       number | null;
   capex:    number | null;
+  assetSales: number | null; // venta de activos (entrada de caja; se toma en absoluto)
   wc:       number | null;   // nivel de capital de trabajo
   netDebt:  number | null;
 }
 
 /**
  * Drivers editables por año. Los márgenes y % se aplican sobre el revenue (editado o no),
- * así editar el revenue arrastra EBIT, D&A y Capex. Var WK se edita en absoluto.
+ * así editar el revenue arrastra EBIT, D&A y Capex. Var WK y Asset sales (montos puntuales,
+ * no ligados a ventas) se editan en absoluto.
  */
-export type FcffField = "revenue" | "ebitMg" | "taxRate" | "daPct" | "capexPct" | "dwc";
+export type FcffField = "revenue" | "ebitMg" | "taxRate" | "daPct" | "capexPct" | "assetSales" | "dwc";
+const FCFF_FIELDS: FcffField[] = ["revenue", "ebitMg", "taxRate", "daPct", "capexPct", "assetSales", "dwc"];
 export type FcffOverrides = Partial<Record<FcffField, Record<number, number>>>;
 
 export interface FcffLine {
@@ -141,8 +158,10 @@ export interface FcffLine {
   daPct:    number | null;
   capex:    number | null;   // NEGATIVO (salida de caja), como en la planilla
   capexPct: number | null;
-  capexDa:  number | null;   // capex / D&A (x)
-  dwc:      number | null;   // Var WK como flujo: − (WK_t − WK_t−1)
+  capexDa:  number | null;   // capex / D&A (x), con el capex bruto
+  assetSales: number | null; // POSITIVO (entrada de caja)
+  netCapex: number | null;   // capex + asset sales (negativo = inversión neta)
+  dwc:     number | null;   // Var WK como flujo: − (WK_t − WK_t−1)
   fcff:     number | null;
   ebitda:   number | null;
   ebitdaMg: number | null;
@@ -159,7 +178,7 @@ export function buildFcff(series: FcffYearInput[], ov: FcffOverrides = {}): Fcff
     const prev   = series[i - 1];
     const get    = (f: FcffField) => (y.isEst ? ov[f]?.[y.year] : undefined);
     const edited: FcffLine["edited"] = {};
-    for (const f of ["revenue", "ebitMg", "taxRate", "daPct", "capexPct", "dwc"] as FcffField[]) {
+    for (const f of FCFF_FIELDS) {
       if (get(f) !== undefined) edited[f] = true;
     }
 
@@ -173,15 +192,17 @@ export function buildFcff(series: FcffYearInput[], ov: FcffOverrides = {}): Fcff
     const da       = daPct !== null && revenue !== null ? revenue * daPct : y.da === null ? null : Math.abs(y.da);
     const capexPct = get("capexPct") ?? pct(y.capex === null ? null : Math.abs(y.capex), y.revenue);
     const capex    = capexPct !== null && revenue !== null ? -revenue * capexPct : y.capex === null ? null : -Math.abs(y.capex);
+    const assetSales = get("assetSales") ?? (y.assetSales === null ? null : Math.abs(y.assetSales));
+    const netCapex = capex === null && assetSales === null ? null : (capex ?? 0) + (assetSales ?? 0);
     const dwc      = get("dwc") ?? (y.wc !== null && prev?.wc != null ? -(y.wc - prev.wc) : null);
 
-    const fcff     = nopat === null ? null : nopat + (da ?? 0) + (capex ?? 0) + (dwc ?? 0);
+    const fcff     = nopat === null ? null : nopat + (da ?? 0) + (netCapex ?? 0) + (dwc ?? 0);
     const ebitda   = ebit === null ? null : ebit + (da ?? 0);
 
     return {
       year: y.year, isEst: y.isEst, revenue, ebitMg, ebit, taxRate, nopat,
       da, daPct, capex, capexPct, capexDa: capex !== null && da ? Math.abs(capex) / da : null,
-      dwc, fcff, ebitda, ebitdaMg: pct(ebitda, revenue),
+      assetSales, netCapex, dwc, fcff, ebitda, ebitdaMg: pct(ebitda, revenue),
       netDebt: y.netDebt, leverage: y.netDebt !== null && ebitda ? y.netDebt / ebitda : null,
       edited,
     };

@@ -25,6 +25,7 @@ import { computeModelIrr, irrYears } from "@/lib/modelIrr";
 import ModelIrrPanel, { exitMultipleOf, type IrrInputs, type IrrDefaults } from "@/components/deep-dive/ModelIrrPanel";
 import { dcfYears } from "@/lib/modelDcf";
 import ModelDcfPanel, { runDcf, type DcfInputs, type DcfContext } from "@/components/deep-dive/ModelDcfPanel";
+import { buildDcfSheet, buildIrrSheet } from "@/lib/valuationExportSheets";
 
 // ── Estimate-evolution chart metrics (Net Income default) ────────────────────────
 // Banks don't carry EBITDA / FCFE, so we track the closest analogues.
@@ -617,8 +618,10 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
     const lastNi   = lastYear !== undefined ? fld(byYear, lastYear, "controllingNetIncome") : null;
     const lastRoe  = lastYear !== undefined ? roeOf(byYear, lastYear) : null;
     const first    = projected[0];
+    const asOf     = new Date();
     return {
-      currentYear: new Date().getFullYear(),
+      currentYear: asOf.getFullYear(),
+      asOf,
       years,
       terminalFor: (g, lastFlow) => lastNi !== null && lastRoe !== null && lastRoe > 0 ? lastNi * (1 - g / lastRoe) : lastFlow,
       terminalSource: lastRoe !== null && lastRoe > 0
@@ -891,6 +894,42 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+    // Hojas de valoración (DDM y TIR) con los supuestos que hay en pantalla en este momento.
+    const ccyLabel = ccySuffix(header.currency, header.unit);
+    const title    = `${header.ticker} · modelo ${header.updateDate}`;
+    if (dcfResult.flows.length > 0) {
+      const steps   = [-2, -1, 0, 1, 2];
+      const rates   = steps.map(k => dcfInputs.rate + k * dcfInputs.rateStep).filter(r => r > 0);
+      const growths = steps.map(k => dcfInputs.growth + k * dcfInputs.growthStep);
+      XLSX.utils.book_append_sheet(wb, buildDcfSheet({
+        title, ccyLabel, mode: "ddm", asOf: dcfResult.asOf,
+        rate: dcfInputs.rate, growth: dcfInputs.growth, includeCurrent: dcfResult.stubYear !== null,
+        terminalOverride:  dcfInputs.terminalFlow,
+        terminalSuggested: dcfCtx.terminalFor(dcfInputs.growth, dcfResult.flows.at(-1)?.fullFlow ?? 0),
+        flows: dcfResult.flows, lines: [],
+        bridge: [],
+        refMcap: dcfCtx.refMcap, refPrice: dcfCtx.refPrice,
+        tv: dcfResult.tv, pvTv: dcfResult.pvTv, pvFlows: dcfResult.pvFlows, ev: dcfResult.ev,
+        equity: dcfResult.equity, price: dcfResult.price, upside: dcfResult.upside,
+        sens: { rates, growths, prices: rates.map(r => growths.map(g => r > g ? runDcf(dcfCtx, dcfInputs, r, g).price : null)) },
+      }), "DDM");
+    }
+    if (irrResult.flows.length > 1) {
+      XLSX.utils.book_append_sheet(wb, buildIrrSheet({
+        title, ccyLabel, mode: "pbv", baseLabel: "Controlling Equity", asOf: irrAsOf,
+        result: irrResult, years: irrYearsData, horizon: irrInputs.horizon,
+        entryPrice: irrInputs.entryPrice, refPrice: irrRefPrice,
+        entryScale: irrInputs.entryPrice !== null && irrRefPrice ? irrInputs.entryPrice / irrRefPrice : 1,
+        includeBuybacks: irrInputs.includeBuybacks, ke: irrInputs.ke,
+        exitPe: 0, sustRoe: irrInputs.sustRoe, growth: irrInputs.growth,
+        divOverrides: irrInputs.divOverrides, baseOverrides: irrInputs.baseOverrides,
+        sensRows: [-2, -1, 0, 1, 2]
+          .map(k => irrInputs.sustRoe + k * irrInputs.roeStep)
+          .map(roe => ({ label: `${(roe * 100).toFixed(1)}%`, mult: exitMultipleOf("pbv", irrInputs, roe) }))
+          .filter((r): r is { label: string; mult: number } => r.mult !== null && r.mult > 0),
+      }), "TIR");
+    }
     XLSX.writeFile(wb, `${filename}.xlsx`);
   }
 

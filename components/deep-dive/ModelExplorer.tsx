@@ -25,6 +25,7 @@ import { computeBands } from "@/lib/stats";
 import { computeModelIrr, irrYears } from "@/lib/modelIrr";
 import ModelIrrPanel, { type IrrInputs, type IrrDefaults } from "@/components/deep-dive/ModelIrrPanel";
 import ModelDcfPanel, { runDcf, type DcfInputs, type DcfContext } from "@/components/deep-dive/ModelDcfPanel";
+import { buildDcfSheet, buildIrrSheet } from "@/lib/valuationExportSheets";
 import type { ValuationPoint } from "@/app/api/companies/[ticker]/route";
 
 // ── Estimate-evolution chart metrics (Recommendation por defecto) ───────────────
@@ -637,22 +638,24 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
   const irrHorizon = Math.min(irrInputs.horizon, irrYearsData.length);
 
   // ── DCF (FCFF desde el EBIT, a WACC) ────────────────────────────────────────
-  // FCFF = EBIT × (1 − t) + D&A − Capex − Var WK en todos los años proyectados; el puente
-  // usa deuda neta y minoritarios al cierre del año base (ver lib/modelDcf).
+  // FCFF = EBIT × (1 − t) + D&A − Capex + Asset sales − Var WK en todos los años proyectados;
+  // valorado a hoy, el puente usa deuda neta y minoritarios a la fecha (ver runDcf).
   const dcfCtx = useMemo<DcfContext>(() => {
     const first = enriched.find(d => d.isEst);
     const at    = (y: number) => byYear.get(y) ?? null;
+    const asOf  = new Date();
     return {
-      currentYear: new Date().getFullYear(),
+      currentYear: asOf.getFullYear(),
+      asOf,
       fcffSeries:  enriched.map(d => ({
         year: d.year, isEst: d.isEst, revenue: d.revenue, ebit: d.ebit, taxRate: d.taxRate,
-        da: d.da, capex: d.capex, wc: d.workingCapital, netDebt: d.netDebt,
+        da: d.da, capex: d.capex, assetSales: d.assetSales, wc: d.workingCapital, netDebt: d.netDebt,
       })),
       terminalFor:    (_g, lastFlow) => lastFlow,
       terminalSource: "FCFF del último año proyectado",
-      bridgeFor: (base) => [
-        { key: "netDebt",    label: `Net debt ${base}`,   value: at(base)?.netDebt ?? null },
-        { key: "minorities", label: `Minorities ${base}`, value: at(base)?.minorities ?? null },
+      bridgeFor: (y) => [
+        { key: "netDebt",    label: "Net debt",   value: at(y)?.netDebt ?? null },
+        { key: "minorities", label: "Minorities", value: at(y)?.minorities ?? null },
       ],
       refMcap:  first?.effMarketCap ?? null,
       refPrice: first?.effPrice ?? null,
@@ -972,6 +975,42 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+    // Hojas de valoración (DCF y TIR) con los supuestos que hay en pantalla en este momento.
+    const ccyLabel = ccySuffix(header.currency, header.unit);
+    const title    = `${header.ticker} · modelo ${header.updateDate}`;
+    if (dcfResult.flows.length > 0) {
+      const steps   = [-2, -1, 0, 1, 2];
+      const rates   = steps.map(k => dcfInputs.rate + k * dcfInputs.rateStep).filter(r => r > 0);
+      const growths = steps.map(k => dcfInputs.growth + k * dcfInputs.growthStep);
+      XLSX.utils.book_append_sheet(wb, buildDcfSheet({
+        title, ccyLabel, mode: "fcff", asOf: dcfResult.asOf,
+        rate: dcfInputs.rate, growth: dcfInputs.growth, includeCurrent: dcfResult.stubYear !== null,
+        terminalOverride:  dcfInputs.terminalFlow,
+        terminalSuggested: dcfCtx.terminalFor(dcfInputs.growth, dcfResult.flows.at(-1)?.fullFlow ?? 0),
+        flows: dcfResult.flows, lines: dcfResult.lines,
+        bridge: dcfResult.bridgeItems.map(b => ({ label: b.label, value: dcfInputs.bridgeOverrides[b.key] ?? b.value ?? 0 })),
+        refMcap: dcfCtx.refMcap, refPrice: dcfCtx.refPrice,
+        tv: dcfResult.tv, pvTv: dcfResult.pvTv, pvFlows: dcfResult.pvFlows, ev: dcfResult.ev,
+        equity: dcfResult.equity, price: dcfResult.price, upside: dcfResult.upside,
+        sens: { rates, growths, prices: rates.map(r => growths.map(g => r > g ? runDcf(dcfCtx, dcfInputs, r, g).price : null)) },
+      }), "DCF");
+    }
+    if (irrResult.flows.length > 1) {
+      XLSX.utils.book_append_sheet(wb, buildIrrSheet({
+        title, ccyLabel, mode: "pe", baseLabel: "Net Income", asOf: irrAsOf,
+        result: irrResult, years: irrYearsData, horizon: irrInputs.horizon,
+        entryPrice: irrInputs.entryPrice, refPrice: irrRefPrice,
+        entryScale: irrInputs.entryPrice !== null && irrRefPrice ? irrInputs.entryPrice / irrRefPrice : 1,
+        includeBuybacks: irrInputs.includeBuybacks, ke: irrInputs.ke,
+        exitPe: irrInputs.exitPe, sustRoe: 0, growth: 0,
+        divOverrides: irrInputs.divOverrides, baseOverrides: irrInputs.baseOverrides,
+        sensRows: [-2, -1, 0, 1, 2]
+          .map(k => irrInputs.exitPe + k * irrInputs.peStep)
+          .filter(pe => pe > 0)
+          .map(pe => ({ label: `${pe.toFixed(1)}x`, mult: pe })),
+      }), "TIR");
+    }
     XLSX.writeFile(wb, `${filename}.xlsx`);
   }
 

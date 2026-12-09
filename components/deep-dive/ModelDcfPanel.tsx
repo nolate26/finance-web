@@ -2,7 +2,7 @@
 
 import React from "react";
 import {
-  buildFcff, computeModelDcf, dcfYears,
+  buildFcff, computeModelDcf, dcfYears, yearsUntilEnd,
   type DcfResult, type DcfYearInput, type FcffField, type FcffLine, type FcffOverrides, type FcffYearInput,
 } from "@/lib/modelDcf";
 import { NumInput, Field, LinkBtn, without } from "@/components/deep-dive/ModelIrrPanel";
@@ -35,6 +35,8 @@ export interface DcfBridgeItem {
 /** Todo lo que no es supuesto: datos del modelo, flujo terminal sugerido, puente y precio. */
 export interface DcfContext {
   currentYear:    number;
+  /** Fecha de valoración (hoy). */
+  asOf:           Date;
   /** [fcff] Serie completa del modelo (históricos + proyectados), en orden. */
   fcffSeries?:    FcffYearInput[];
   /** [ddm] Flujos proyectados (dividendos + recompras). */
@@ -42,42 +44,61 @@ export interface DcfContext {
   /** Flujo terminal sugerido para un g dado; `lastFlow` = flujo del último año (con ediciones). */
   terminalFor:    (g: number, lastFlow: number) => number | null;
   terminalSource: string;
-  /** Partidas del puente al cierre del año base (deuda neta, minoritarios). Vacío en bancos. */
-  bridgeFor:      (baseYear: number) => DcfBridgeItem[];
+  /** Partidas del puente al cierre de un año (deuda neta, minoritarios), con label SIN año
+   *  (runDcf le agrega la fecha). Vacío en bancos. */
+  bridgeFor:      (year: number) => DcfBridgeItem[];
   refMcap:        number | null;
   refPrice:       number | null;
 }
 
 export interface DcfRun extends DcfResult {
-  baseYear:    number;
+  asOf:        Date;
+  /** Año en curso incluido como flujo parcial (null = el primer flujo es un año completo). */
+  stubYear:    number | null;
+  /** Parte ya corrida del año en curso (0..1); 0 si no hay año parcial. */
+  elapsed:     number;
   lines:       FcffLine[];        // [fcff] toda la serie
   bridgeItems: DcfBridgeItem[];
 }
 
-/** Corre el DCF con los supuestos del panel (tasa y g sobreescribibles para la sensibilidad). */
+/**
+ * Corre el DCF con los supuestos del panel (tasa y g sobreescribibles para la sensibilidad).
+ *
+ * Valoración a hoy. Dos casos según "Incluir año en curso":
+ *  • No: flujos desde el año siguiente completo.
+ *  • Sí: el año en curso entra sólo por la parte que queda.
+ * En ambos el puente usa la deuda neta y los minoritarios al cierre del año en curso.
+ * Los años proyectados ya cerrados (modelo atrasado) no entran: su caja ya ocurrió.
+ */
 export function runDcf(ctx: DcfContext, i: DcfInputs, rate = i.rate, growth = i.growth): DcfRun {
-  const keep  = (year: number) => i.includeCurrent || year !== ctx.currentYear;
+  const cur   = ctx.currentYear;
+  const keep  = (year: number) => year > cur || (i.includeCurrent && year === cur);
   const lines = ctx.fcffSeries ? buildFcff(ctx.fcffSeries, i.fcffOverrides) : [];
   const years = ctx.fcffSeries
     ? dcfYears(lines.filter(l => l.isEst && keep(l.year)).map(l => ({ year: l.year, flow: l.fcff })))
     : dcfYears((ctx.years ?? []).filter(y => keep(y.year)));
 
-  const baseYear    = (years[0]?.year ?? ctx.currentYear + 1) - 1;
-  const bridgeItems = ctx.bridgeFor(baseYear);
-  const last        = years.at(-1);
+  const stubYear = years[0]?.year === cur ? cur : null;
+  const elapsed  = stubYear !== null ? 1 - Math.min(1, yearsUntilEnd(cur, ctx.asOf)) : 0;
+  // Puente: deuda neta y minoritarios al cierre del año en curso (también con el año parcial).
+  const bridgeYear  = stubYear ?? (years[0]?.year ?? cur + 1) - 1;
+  const bridgeItems = ctx.bridgeFor(bridgeYear)
+    .map(b => ({ ...b, label: `${b.label} ${bridgeYear}${bridgeYear >= cur ? "E" : ""}` }));
+
+  const last     = years.at(-1);
   // En fcff las ediciones ya vienen dentro del flujo; en ddm se editan los flujos directo.
-  const flowOv      = ctx.fcffSeries ? undefined : i.flowOverrides;
-  const lastFlow    = last ? flowOv?.[last.year] ?? last.flow ?? 0 : 0;
+  const flowOv   = ctx.fcffSeries ? undefined : i.flowOverrides;
+  const lastFlow = last ? flowOv?.[last.year] ?? last.flow ?? 0 : 0;
 
   const result = computeModelDcf(years, {
-    rate, growth, baseYear,
+    rate, growth, asOf: ctx.asOf,
     flowOverrides: flowOv,
     terminalFlow:  i.terminalFlow ?? ctx.terminalFor(growth, lastFlow),
     bridge:        bridgeItems.reduce((s, b) => s + (i.bridgeOverrides[b.key] ?? b.value ?? 0), 0),
     refMcap:       ctx.refMcap,
     refPrice:      ctx.refPrice,
   });
-  return { ...result, baseYear, lines, bridgeItems };
+  return { ...result, asOf: ctx.asOf, stubYear, elapsed, lines, bridgeItems };
 }
 
 interface Props {
@@ -114,6 +135,7 @@ const fmtPrice = (v: number | null) => (v === null ? "—" : v.toLocaleString("e
 const fmtPct   = (v: number | null, signed = false) =>
   v === null ? "—" : `${signed && v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%`;
 const fmtX     = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)}x`);
+const fmtDate  = (d: Date) => d.toLocaleDateString("es-CL", { day: "2-digit", month: "short", year: "numeric" });
 
 // Color de un precio implícito contra el precio actual.
 function upsideTone(u: number | null): { color: string; bg: string } {
@@ -174,7 +196,12 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
   const L = (y: number) => lineOf.get(y)!;
 
   // ── Filas ─────────────────────────────────────────────────────────────────────
-  const rows: GridRow[] = mode === "fcff" ? [
+  // Año en curso incluido: sólo entra la parte que queda del año.
+  const stubRows: GridRow[] = result.stubYear !== null ? [
+    { label: "% del año por correr", look: "sub", indent: true, cell: y => isFlow(y) ? fmtPct(flowOf.get(y)!.fraction) : "" },
+    { label: "Flujo a descontar", look: "main", cell: y => isFlow(y) ? fmtAcc(flowOf.get(y)!.flow) : "—" },
+  ] : [];
+  const rows: GridRow[]= mode === "fcff" ? [
     { label: "Net Revenue", cell: y => isFlow(y) ? editAbs("revenue", y, L(y).revenue, L(y).edited.revenue) : fmtAcc(L(y).revenue) },
     { label: "EBIT (pre FV)", look: "main", cell: y => fmtAcc(L(y).ebit) },
     { label: "EBIT Mg", look: "sub", indent: true, cell: y => isFlow(y) ? editPct("ebitMg", y, L(y).ebitMg, L(y).edited.ebitMg) : fmtPct(L(y).ebitMg) },
@@ -185,8 +212,11 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
     { label: "(−) Capex", cell: y => fmtAcc(L(y).capex) },
     { label: "% Net Revenue", look: "sub", indent: true, cell: y => isFlow(y) ? editPct("capexPct", y, L(y).capexPct, L(y).edited.capexPct) : fmtPct(L(y).capexPct) },
     { label: "x D&A", look: "sub", indent: true, cell: y => fmtX(L(y).capexDa) },
+    { label: "(+) Asset sales", cell: y => isFlow(y) ? editAbs("assetSales", y, L(y).assetSales, L(y).edited.assetSales) : fmtAcc(L(y).assetSales) },
+    { label: "Net capex", look: "sub", indent: true, cell: y => fmtAcc(L(y).netCapex) },
     { label: "(−) Var WK", cell: y => isFlow(y) ? editAbs("dwc", y, L(y).dwc, L(y).edited.dwc) : fmtAcc(L(y).dwc) },
     { label: "FCFF", look: "total", cell: y => isFlow(y) ? fmtAcc(L(y).fcff) : "—" },
+    ...stubRows,
     { label: "Perpetuity", look: "total", cell: y => y === lastYear ? fmtAcc(result.tv) : "" },
     { label: "FCFF PV", look: "pv", cell: y => isFlow(y) ? fmtAcc(flowOf.get(y)!.pv) : "—" },
     { label: "Perpetuity PV", look: "pv", cell: y => y === lastYear ? fmtAcc(result.pvTv) : "" },
@@ -198,11 +228,12 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
     { label: "Dividend + Buyback", look: "main", cell: y => {
       const f = flowOf.get(y);
       return f ? (
-        <NumInput value={f.flow} decimals={0} step={1} width={84} compact edited={f.edited}
+        <NumInput value={f.fullFlow} decimals={0} step={1} width={84} compact edited={f.edited}
           onCommit={v => onChange({ flowOverrides: { ...inputs.flowOverrides, [y]: v } })}
           onClear={() => onChange({ flowOverrides: without(inputs.flowOverrides, y) })} />
       ) : "—";
     } },
+    ...stubRows,
     { label: "Factor de descuento", look: "sub", cell: y => flowOf.get(y)?.df.toFixed(3) ?? "—" },
     { label: "Perpetuity", look: "total", cell: y => y === lastYear ? fmtAcc(result.tv) : "" },
     { label: "Flujo PV", look: "pv", cell: y => { const f = flowOf.get(y); return f ? fmtAcc(f.pv) : "—"; } },
@@ -303,11 +334,13 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
             </Field>
 
             {hasCurrent && (
-              <Field label="Año en curso" hint={`Valoración al 31-dic-${result.baseYear}`}>
+              <Field label="Año en curso" hint={inputs.includeCurrent
+                ? `Sólo lo que queda de ${ctx.currentYear} (${fmtPct(Math.min(1, yearsUntilEnd(ctx.currentYear, ctx.asOf)))})`
+                : `Primer flujo: ${ctx.currentYear + 1} completo`}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: C.TXT, padding: "5px 0" }}>
                   <input type="checkbox" checked={inputs.includeCurrent}
                     onChange={e => onChange({ includeCurrent: e.target.checked })} />
-                  Incluir {ctx.currentYear}E como flujo
+                  Incluir lo que queda de {ctx.currentYear}E
                 </span>
               </Field>
             )}
@@ -349,12 +382,12 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
           <div className="scroll-x">
             <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 120 + cols.length * 86 }}>
               <thead>
-                {/* Período de descuento: año − año base (1, 2, 3…), sólo en los años de flujo. */}
+                {/* Período de descuento: años desde hoy al 31-dic, sólo en los años de flujo. */}
                 <tr>
                   <th style={{ ...th, background: C.SOFT, color: C.TXT2, textAlign: "left", fontWeight: 600, fontSize: 11 }}>Período</th>
                   {cols.map(y => (
                     <th key={y} style={{ ...th, background: C.SOFT, color: C.SUB, fontSize: 11.5 }}>
-                      {flowOf.get(y)?.period.toFixed(1) ?? "—"}
+                      {flowOf.get(y)?.period.toFixed(2) ?? "—"}
                     </th>
                   ))}
                 </tr>
@@ -385,7 +418,7 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
             </table>
             <p style={{ margin: "6px 0 0", fontSize: 11, color: C.TXT2 }}>
               {mode === "fcff"
-                ? "Editables en los años de flujo: Net Revenue, EBIT Mg, Tax Rate, D&A y Capex (% del revenue) y Var WK. "
+                ? "Editables en los años de flujo: Net Revenue, EBIT Mg, Tax Rate, D&A y Capex (% del revenue), Asset sales y Var WK. "
                 : "Los flujos son editables. "}
               Vaciar una celda vuelve al valor del modelo.
               {editedCount > 0 && <> · <b style={{ color: C.SUB }}>{editedCount} valor{editedCount === 1 ? "" : "es"} editado{editedCount === 1 ? "" : "s"}</b></>}
@@ -446,11 +479,12 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
 
         <p style={{ margin: 0, fontSize: 11.5, color: C.TXT2, lineHeight: 1.5 }}>
           {mode === "fcff"
-            ? <>FCFF = EBIT × (1 − t) + D&A − Capex − Var WK, descontado al WACC; perpetuidad = FCFF terminal × (1 + g) / (WACC − g).
-                Al EV se le resta la deuda neta y los minoritarios al cierre del año base.</>
+            ? <>FCFF = EBIT × (1 − t) + D&A − Capex + Asset sales − Var WK, descontado al WACC; perpetuidad = FCFF terminal × (1 + g) / (WACC − g).
+                Al EV se le resta la deuda neta y los minoritarios al cierre de {ctx.currentYear}E.</>
             : <>Se descuentan los dividendos + recompras al Ke; perpetuidad = flujo terminal × (1 + g) / (Ke − g). El flujo terminal
                 sugerido es Net Income × (1 − g / ROE): lo que el banco puede repartir y aun así crecer su patrimonio a g.</>}
-          {" "}Se valora al 31-dic-{result.baseYear} y cada año se descuenta por su período (año − {result.baseYear}).
+          {" "}Se valora a hoy ({fmtDate(result.asOf)}): cada flujo cae el 31-dic de su año y se descuenta por los años que faltan
+          hasta ahí (días / 365){result.stubYear !== null ? <>; de {result.stubYear} entra sólo la parte del año por correr</> : null}.
           El precio sale de patrimonio / market cap actual × precio actual, en la misma escala del modelo.
         </p>
       </div>
