@@ -17,7 +17,9 @@ import { usePhone } from "@/lib/useBreakpoint";
 const C = {
   HDR_BG:  "#001EAF",
   HDR_TXT: "#FFFFFF",
-  SUB_BG:  "rgba(32,68,220,0.10)",
+  // Opaco (king-blue al 10% ya compuesto sobre blanco): el encabezado queda fijo al hacer
+  // scroll y con transparencia se verían las filas pasando por debajo.
+  SUB_BG:  "#E9ECFC",
   SUB_TXT: "#001EAF",
   BDR:     "rgba(13,13,56,0.28)",
   ROW_ALT: "#F5F7FD",
@@ -780,9 +782,15 @@ export default function ConsensusCheckTable() {
           })}
         </div>
       )}
-      <div style={{ overflowX: "auto", borderRadius: 10, border: `1px solid ${C.BDR}`, boxShadow: "0 1px 6px rgba(13,13,56,0.07)" }}>
+      {/* Encabezado fijo al bajar: el contenedor tiene scroll propio (alto máximo = la
+          pantalla), porque con overflow-x el sticky no puede pegarse al scroll de la página.
+          Las 3 filas del encabezado van juntas en un <thead> sticky. */}
+      <div style={{
+        overflow: "auto", maxHeight: isPhone ? "calc(100dvh - 140px)" : "calc(100dvh - 110px)",
+        borderRadius: 10, border: `1px solid ${C.BDR}`, boxShadow: "0 1px 6px rgba(13,13,56,0.07)",
+      }}>
         <table style={{ borderCollapse: "collapse", width: "100%", minWidth: isPhone ? 0 : showConsensus ? 1350 : 1130, tableLayout: "auto" }}>
-          <thead>
+          <thead style={{ position: "sticky", top: 0, zIndex: 40, boxShadow: "0 2px 4px rgba(13,13,56,0.12)" }}>
             {/* ── Row 1: section headers ── */}
             <tr>
               <Th level={0} rowSpan={3} sticky stickyLeft={0} sortKey="ticker" {...thProps}>
