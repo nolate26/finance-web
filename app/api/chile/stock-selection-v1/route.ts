@@ -7,7 +7,6 @@ import { OVERRIDE_FIELD_KEYS } from "@/lib/ssOverrideFields";
 import { fixYahooTicker } from "@/lib/yahooTickerFixes";
 import { normBBG } from "@/lib/bbg";
 import { norm, cleanBBG, candidateRows, SERIES_NAMES } from "@/lib/ssHomologacion";
-import { TRACK_RECORD } from "@/lib/securityAliases";
 import {
   qKey, hasPeriod, loadFichaFunds, loadModelPicks, modelScale, recLabel,
   type Fund, type ModelPick,
@@ -33,8 +32,8 @@ export interface SsV1Series {
   bbg:         string | null;
   yahooTicker: string | null;
   shares:      number | null; // millones de acciones de esta serie
-  // Recomendación: modelo del analista (model_headers/bank_headers) si la serie es la del
-  // modelo; si la compañía no tiene modelo, AnalystRecommendationHistory (match por BBG).
+  // Recomendación: header del último modelo del analista (model_headers/bank_headers) del
+  // ticker de esta serie. Serie sin modelo propio → vacío.
   rec?:     string | null;
   recDate?: string | null;    // YYYY-MM-DD
   tp?:      number | null;     // target price, moneda del listado (sin conv)
@@ -75,7 +74,7 @@ export interface SsV1Company {
   fichaTicker: string | null;  // ticker de la ficha usada (normalizado), si hay
   /**
    * Proyecciones/payout/Rec/TP: "model" = último modelo en model_* / bank_*. "none" = sin
-   * modelo: proyecciones y payout vacíos, Rec/TP de AnalystRecommendationHistory.
+   * modelo: proyecciones, payout y Rec/Date/TP vacíos.
    */
   projSource:  "model" | "none";
   modelTicker: string | null;
@@ -119,7 +118,7 @@ export interface SsV1Company {
   utilidad2027E: number | null;
   payout:        number | null;
 
-  // Recomendación a nivel compañía (modelo, o ARH por tickerBBG) — fila consolidada/single
+  // Recomendación a nivel compañía: header del último modelo — fila single (en duales, vacía)
   rec:     string | null;
   recDate: string | null;   // YYYY-MM-DD
   tp:      number | null;    // target price, moneda del listado (sin conv)
@@ -279,7 +278,7 @@ export async function GET(request: NextRequest) {
   const qParam = request.nextUrl.searchParams.get("q");
 
   try {
-    const [fichaFunds, modelPicks, universe, empresas, aliases, recRows] = await Promise.all([
+    const [fichaFunds, modelPicks, universe, empresas] = await Promise.all([
       // Fundamentales de la ficha y proyecciones/Rec/TP del modelo. Del modelo basta el año
       // reportado (para medir la escala) y los dos proyectados.
       loadFichaFunds(),
@@ -288,16 +287,6 @@ export async function GET(request: NextRequest) {
       loadSsUniverse(),
       prisma.empresasIndustriasV2.findMany({
         select: { nombreLatam: true, nombreChile: true, isin: true, tickerBloomberg: true, industriaChile: true, industriaGics: true, yahooFinanceTicker: true, moneda: true },
-      }),
-      // security_aliases (track_record): nombre del track record → ticker BBG (llave de las recos).
-      prisma.securityAlias.findMany({
-        where: { aliasSource: TRACK_RECORD, bbgTicker: { not: null } },
-        select: { alias: true, bbgTicker: true },
-      }),
-      // Recomendaciones del analista (Rec./Date/TP). Orden asc → al reducir queda la última.
-      prisma.analystRecommendationHistory.findMany({
-        orderBy: [{ date: "asc" }, { id: "asc" }],
-        select: { company: true, date: true, recommendation: true, targetPrice: true },
       }),
     ]);
 
@@ -328,24 +317,14 @@ export async function GET(request: NextRequest) {
       return { tickerBBG: cleanBBG(best.r.tickerBloomberg), yahoo: best.y, industria: best.r.industriaChile || null, gics: best.r.industriaGics || null, moneda: best.r.moneda || null };
     };
 
-    // ── Recomendaciones: ARH.company → security_aliases (track_record) → bbg ──
-    const bbgByAlias = new Map<string, string>();
-    for (const a of aliases) {
-      const nm = norm(a.alias), bbg = cleanBBG(a.bbgTicker);
-      if (nm && bbg) bbgByAlias.set(nm, bbg);
-    }
-    interface RecInfo { rec: string; recDate: string; tp: number | null; }
-    const recByBbg = new Map<string, RecInfo>();
-    for (const r of recRows) { // recRows viene asc por date,id → el último .set gana = más reciente
-      const bbg = bbgByAlias.get(norm(r.company));
-      if (!bbg) continue;
-      recByBbg.set(bbg.toUpperCase(), {
-        rec: r.recommendation,
-        recDate: r.date.toISOString().slice(0, 10),
-        tp: r.targetPrice > 0 ? r.targetPrice : null,
-      });
-    }
-    const recOf = (bbg: string | null | undefined): RecInfo | null => (bbg ? recByBbg.get(bbg.toUpperCase()) ?? null : null);
+    // ── Rec / Date / TP: SÓLO del header del último modelo (model_headers / bank_headers) ──
+    // Exactamente lo que muestran ModelExplorer y BankModelExplorer para ese ticker:
+    // recc, tp y update_date del snapshot más reciente. Si el analista dejó la recc vacía,
+    // la Rec va vacía (no se rellena con AnalystRecommendationHistory, que traía recos de
+    // hasta 2012), pero la fecha y el TP del modelo se muestran igual.
+    interface RecInfo { rec: string | null; recDate: string; tp: number | null; }
+    const recOfModel = (m: ModelPick | null | undefined): RecInfo | null =>
+      m ? { rec: recLabel(m.recc), recDate: m.updateDate.toISOString().slice(0, 10), tp: m.tp } : null;
 
     // ── Retornos (ticker_return_snapshot, cargado por POST /api/ingest) ──────────
     // Resiliente igual que los overrides: si falta la tabla (`prisma db push` pendiente)
@@ -575,9 +554,6 @@ export async function GET(request: NextRequest) {
       // Andina da 0,80 (= el pool_div de la tabla de proyecciones que reemplazó). El signo varía
       // entre modelos.
       const modelPayout = model?.years.get(PROJ_Y1)?.payout;
-      const modelRec = model && recLabel(model.recc)
-        ? { rec: recLabel(model.recc)!, recDate: model.updateDate.toISOString().slice(0, 10), tp: model.tp }
-        : null;
 
       // Acciones: SÓLO de la ficha (decisión del usuario al eliminar stock_selection_v1). Sin
       // ficha no hay acciones, y con eso no hay M.Cap, múltiplos ni peso en los agregados de
@@ -609,16 +585,17 @@ export async function GET(request: NextRequest) {
       } else {
         series = [{ label: "TOTAL", bbg: resolved.tickerBBG, yahooTicker: resolved.yahoo, shares: sharesTotal }];
       }
-      // Rec/Date/TP. Con modelo: el del header, en la serie del ticker del modelo (Andina →
-      // serie B) y a nivel compañía; la otra serie queda sin Rec, igual que con ARH. Sin modelo
-      // (o con recc vacío): AnalystRecommendationHistory, cada serie por el BBG de su clase.
+      // Rec/Date/TP del header del modelo (lo que muestra el explorer de ese ticker).
+      // Doble serie: SÓLO la serie que tiene modelo propio (Andina → B); la otra serie y la fila
+      // consolidada van vacías (decisión del usuario). Una serie: la fila de la compañía.
       for (const s of series) {
-        const ri = modelRec ? (normBBG(s.bbg) === modelTicker ? modelRec : null) : recOf(s.bbg);
+        const sk = normBBG(s.bbg);
+        const ri = dual ? (sk ? recOfModel(modelPicks.get(sk)) : null) : recOfModel(model);
         s.rec = ri?.rec ?? null; s.recDate = ri?.recDate ?? null; s.tp = ri?.tp ?? null;
       }
+      const coRec = dual ? null : recOfModel(model);
       // Retornos por BBG de la clase. Independientes de ?withPrices: vienen de la base.
       for (const s of series) applyReturns(s);
-      const coRec = modelRec ?? recOf(resolved.tickerBBG);
 
       const co: SsV1Company = {
         company: companyName, tickerBBG: resolved.tickerBBG, industria: resolved.industria, gics: resolved.gics, dual,

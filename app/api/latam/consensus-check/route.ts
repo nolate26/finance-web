@@ -47,6 +47,9 @@ export interface ConsensusCheckRow {
   };
   // Sólo llega a true para el admin: el resto nunca recibe las filas ocultas.
   hidden?:     boolean;
+  // Contexto de la actualización (model_update_notes) de ESTA versión del modelo: el mismo
+  // comentario que se escribe en el deep-dive, fila "Model updated". null = sin comentario.
+  updateNote:  { note: string; updatedBy: string | null; updatedAt: string } | null;
 }
 
 export interface ConsensusCheckPayload {
@@ -317,7 +320,7 @@ export async function GET() {
       }
     }
 
-    const companyRows: ConsensusCheckRow[] = latestHeaders.map((h) => {
+    const companyRows: Omit<ConsensusCheckRow, "updateNote">[] = latestHeaders.map((h) => {
       const fin1 = finMap.get(`${h.ticker}::${year1FY}`);
       const fin2 = finMap.get(`${h.ticker}::${year2FY}`);
       const getCon = (metric: string, period: string) =>
@@ -375,7 +378,7 @@ export async function GET() {
     // "Moneda" scale (consensus is divided by 1000 on the client). Banks have no EBITDA.
     const k1000 = (v: number | null | undefined): number | null => (v == null ? null : v / 1000);
 
-    const bankRows: ConsensusCheckRow[] = latestBankHeaders.map((h) => {
+    const bankRows: Omit<ConsensusCheckRow, "updateNote">[] = latestBankHeaders.map((h) => {
       const fin1 = bankFinMap.get(`${h.ticker}::${year1FY}`);
       const fin2 = bankFinMap.get(`${h.ticker}::${year2FY}`);
       const getCon = (metric: string, period: string) =>
@@ -428,12 +431,21 @@ export async function GET() {
     // Ocultas por el admin (estimates_hidden). El filtro va acá y no en el cliente: un
     // usuario no-admin no debe recibir los números, no basta con no pintarlos. Si la tabla
     // todavía no existe (antes del db push) la vista sigue funcionando sin ocultar nada.
-    const [admin, hiddenRows] = await Promise.all([
+    const [admin, hiddenRows, noteRows] = await Promise.all([
       isAdmin(),
       prisma.estimatesHidden.findMany({ select: { ticker: true } }).catch(() => []),
+      // Comentarios de actualización: la tabla es chica (uno por versión comentada).
+      prisma.modelUpdateNote.findMany({ select: { kind: true, ticker: true, updateDate: true, note: true, updatedBy: true, updatedAt: true } }).catch(() => []),
     ]);
     const hiddenSet = new Set(hiddenRows.map((h) => normTicker(h.ticker)));
-    const rows = [...companyRows, ...bankRows]
+    const noteKey = (kind: string, ticker: string, date: string) => `${kind}|${normTicker(ticker)}|${date}`;
+    const notes = new Map(noteRows.map((n) => [
+      noteKey(n.kind, n.ticker, n.updateDate.toISOString().slice(0, 10)),
+      { note: n.note, updatedBy: n.updatedBy, updatedAt: n.updatedAt.toISOString() },
+    ]));
+    const withNote = (kind: "company" | "bank") => (r: Omit<ConsensusCheckRow, "updateNote">): ConsensusCheckRow =>
+      ({ ...r, updateNote: notes.get(noteKey(kind, r.ticker, r.updateDate)) ?? null });
+    const rows = [...companyRows.map(withNote("company")), ...bankRows.map(withNote("bank"))]
       .map((r) => ({ ...r, hidden: hiddenSet.has(normTicker(r.ticker)) }))
       .filter((r) => admin || !r.hidden);
 

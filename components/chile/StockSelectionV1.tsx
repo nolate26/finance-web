@@ -220,7 +220,7 @@ function computeV(mcap: number | null, a: Alloc): Record<string, number | null> 
 export interface DisplayRow {
   company: string; tickerBBG: string | null; ssCurrency: "CLP" | "USD"; industria: string | null;
   payout: number | null;    // payout del modelo del analista, decimal 0..1
-  rec: string | null;       // recomendación (modelo del analista, o AnalystRecommendationHistory)
+  rec: string | null;       // recomendación del header del último modelo del analista
   recDate: string | null;   // YYYY-MM-DD
   tp: number | null;        // target price, moneda del listado (sin conv)
   label: string;            // "" consolidada/single · "A"/"B" serie
@@ -993,7 +993,7 @@ export default function StockSelectionV1() {
     { title: "Convenciones y fuentes", wide: true, items: [
       { k: "“NM” vs “—”", v: "“—” = dato no disponible. “NM” = no significativo: múltiplos con numerador o denominador ≤ 0 (utilidad, EBITDA, patrimonio o capital invertido negativo), ROE / ROIC negativos o sobre base ≤ 0, y variaciones a/a sobre base ≤ 0 o con período actual negativo. Las filas con NM se ordenan al final." },
       { k: "Fuentes", v: "ficha_statements (fundamentales trimestrales reportados, en millones, moneda local; macro “Send Ficha”) · model_headers / model_financials y bank_headers / bank_financials (proyecciones 2026E–2027E, payout, Rec y TP del modelo del analista) · empresas_industrias_v2 (homologación nombre → ticker Bloomberg / Yahoo y sector) · Yahoo Finance (precios) · ticker_return_snapshot (retornos)." },
-      { k: "Transición", v: "mientras falten fichas o modelos, la compañía se marca: “sin ficha” (columna Empresa en rosa) = fundamentales vacíos para el trimestre; “sin modelo” = sin proyecciones ni payout, y Rec/TP de AnalystRecommendationHistory. Las acciones también salen sólo de la ficha: sin ficha no hay M.Cap ni múltiplos, y la compañía no pesa en los agregados de índices y fondos hasta que se cargue." },
+      { k: "Transición", v: "mientras falten fichas o modelos, la compañía se marca: “sin ficha” (columna Empresa en rosa) = fundamentales vacíos para el trimestre; “sin modelo” = sin proyecciones, payout ni Rec/TP. Las acciones también salen sólo de la ficha: sin ficha no hay M.Cap ni múltiplos, y la compañía no pesa en los agregados de índices y fondos hasta que se cargue." },
       { k: "Moneda", f: "USD → USD · CLP → ÷ TC", v: "todos los montos quedan en USD millones; el TC USD/CLP es editable arriba. Monedas no soportadas (p. ej. GBp) → “—”." },
       { k: "Períodos", v: `n = ${pN} (último trimestre cargado) · n-4 = ${pN4} (mismo trimestre, año previo) · LTM = suma de los últimos 4 trimestres (${ltmLbl}).` },
       { k: "Series A/B", v: "cada serie usa su propio precio y nº de acciones; las filas A/B prorratean los fundamentales por su % de acciones; la consolidada usa el fundamental completo contra el M.Cap total (Σ de las series)." },
@@ -1058,9 +1058,9 @@ export default function StockSelectionV1() {
       { k: "FV/IC", f: "FV / Capital invertido (n)", v: "Capital invertido (n) = Patrimonio + Deuda neta + Interés minoritario del período n." },
     ] },
     { title: "Recomendación", items: [
-      { k: "Rec.", v: "recomendación del último modelo del analista (model_headers / bank_headers.recc: Buy / Hold / Sell → Comprar / Mantener / Vender), cruzada por ticker Bloomberg. En las de doble serie va en la serie del ticker del modelo (Andina → serie B). Sin modelo: última de AnalystRecommendationHistory." },
-      { k: "Date", v: "fecha del modelo (update_date) o de esa recomendación." },
-      { k: "TP", v: "precio objetivo del modelo, en la moneda de cotización (sin convertir por TC)." },
+      { k: "Rec.", v: "recomendación del último modelo del analista, la misma que muestra su modelo en Deep Dive (model_headers / bank_headers.recc: Buy / Hold / Sell → Comprar / Mantener / Vender), cruzada por ticker Bloomberg. Si el modelo no trae recomendación, va vacía. En las de doble serie sólo se marca la serie que tiene modelo (Andina → serie B); la otra serie y la fila consolidada van vacías. Sin modelo: vacía." },
+      { k: "Date", v: "fecha del último modelo (update_date)." },
+      { k: "TP", v: "precio objetivo del último modelo, en la moneda de cotización (sin convertir por TC). En las de doble serie, en la serie que tiene modelo." },
     ] },
     { title: "Fondos — sumaproducto por participación", wide: true, items: [
       { k: "Ponderador", f: "acciones en cartera / acciones de la unidad", v: "las dos en millones. Es la fracción de la compañía que el fondo posee. Las posiciones salen de `carteras`, que se carga mes a mes desde el Excel en Admin Issues → Stock Selection (Chile) →Carteras." },
@@ -1131,7 +1131,7 @@ export default function StockSelectionV1() {
             </select>
           </div>
           {/* Cobertura de las fuentes nuevas en el período: el resto va marcado en la tabla. */}
-          <div title="Compañías con ficha cargada para este trimestre (el resto va en rosa, “sin ficha”) y con modelo del analista (el resto, “sin modelo”: proyecciones y Rec de las tablas antiguas)."
+          <div title="Compañías con ficha cargada para este trimestre (el resto va en rosa, “sin ficha”) y con modelo del analista (el resto, “sin modelo”: sin proyecciones ni Rec)."
             style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "4px 8px", borderRadius: 6, border: `1px solid ${BORDER}`, background: SURFACE, fontSize: 11, color: TEXT2, fontVariantNumeric: "tabular-nums" }}>
             <span><b style={{ color: TEXT1 }}>Ficha</b> {data.fichaCount}/{data.companies.length}</span>
             <span><b style={{ color: TEXT1 }}>Modelo</b> {data.modelCount}/{data.companies.length}</span>
@@ -1923,7 +1923,7 @@ function sourceTitle(r: DisplayRow, periodN: string | null): string | undefined 
   const fund = r.fundSource === "none"
     ? `Sin ficha para ${p}: fundamentales vacíos${r.fichaTicker ? "." : "; sin acciones, sin M.Cap ni múltiplos."}` : null;
   const proj = r.projSource === "none"
-    ? "Sin modelo del analista: proyecciones y payout vacíos; Rec/TP de AnalystRecommendationHistory." : null;
+    ? "Sin modelo del analista: proyecciones, payout y Rec/TP vacíos." : null;
   return fund || proj ? [fund, proj].filter(Boolean).join("\n") : undefined;
 }
 const editedBadge: React.CSSProperties ={ marginLeft: 6, fontSize: 8.5, fontWeight: 700, color: "#FF6B06", background: "rgba(255,107,6,0.35)", borderRadius: 3, padding: "1px 5px", letterSpacing: "0.02em" };

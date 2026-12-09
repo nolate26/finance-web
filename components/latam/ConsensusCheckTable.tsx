@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, Eye, EyeOff, Search, X } from "lucide-react";
+import { CalendarDays, Clock, Eye, EyeOff, MessageSquareText, Search, X } from "lucide-react";
+import ModelUpdateCell from "@/components/latam/ModelUpdateCell";
+import { isStale } from "@/lib/modelFreshness";
 import type { ConsensusCheckPayload, ConsensusCheckRow } from "@/app/api/latam/consensus-check/route";
 import type { SheetDef } from "@/lib/exportExcel";
 import ExportButtons from "@/components/ExportButtons";
@@ -99,6 +101,32 @@ function fmtDate(iso: string): string {
   const dd = String(d.getDate()).padStart(2, "0");
   const yy = String(d.getFullYear()).slice(2);
   return `${dd}/${mm}/${yy}`;
+}
+
+// ── Leyenda de "Update As Of" ──────────────────────────────────────────────────
+// Discreta, al lado de "Prices as of": explica los dos marcadores de la columna y cuenta
+// cuántos hay en lo filtrado. No aparece si no hay nada que marcar.
+function UpdateLegend({ stale, withNote }: { stale: number; withNote: number }) {
+  if (!stale && !withNote) return null;
+  const item: React.CSSProperties = { display: "inline-flex", alignItems: "center", gap: 5 };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 14, fontSize: 11, color: "rgba(13,13,56,0.62)", fontFamily: FONT_SECONDARY }}>
+      {stale > 0 && (
+        <span style={item} title="Modelos con más de 3 meses desde la última actualización">
+          <Clock size={11} strokeWidth={2.4} style={{ color: "#B84D04" }} />
+          <b style={{ color: "#B84D04", fontVariantNumeric: "tabular-nums" }}>{stale}</b> &gt; 3 meses sin actualizar
+        </span>
+      )}
+      {withNote > 0 && (
+        <span style={item} title="Clic en el ícono de la columna Update As Of para leer el comentario">
+          <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, borderRadius: 4, background: "rgba(32,68,220,0.07)", border: "1px solid rgba(32,68,220,0.28)", color: PATRIA.kingBlue }}>
+            <MessageSquareText size={9} strokeWidth={2.2} />
+          </span>
+          <b style={{ color: PATRIA.kingBlue, fontVariantNumeric: "tabular-nums" }}>{withNote}</b> con contexto de la actualización
+        </span>
+      )}
+    </span>
+  );
 }
 
 // ── Recommendation badge ───────────────────────────────────────────────────────
@@ -511,14 +539,14 @@ export default function ConsensusCheckTable() {
   // Una sola hoja para Excel y PDF: lo que está filtrado/ordenado en pantalla.
   function buildSheet(): SheetDef {
     const headers = [
-      "Ticker", "Update Date", "Analyst", "Rec", "TP", "Upside @Model", "Upside Live", "CCY", "Unit",
+      "Ticker", "Update Date", "Update Context", "Analyst", "Rec", "TP", "Upside @Model", "Upside Live", "CCY", "Unit",
       `Moneda EBITDA ${y1}`, `Moneda EBITDA ${y2}`, `Moneda NI ${y1}`, `Moneda NI ${y2}`,
       `BBG EBITDA ${y1}`,    `BBG EBITDA ${y2}`,    `BBG NI ${y1}`,    `BBG NI ${y2}`,
       `Var EBITDA ${y1}`,    `Var EBITDA ${y2}`,    `Var NI ${y1}`,    `Var NI ${y2}`,
       `EV/EBITDA ${y1}`,     `EV/EBITDA ${y2}`,     `P/E ${y1}`,       `P/E ${y2}`,
     ];
     const rows = filtered.map((r) => [
-      shortTicker(r.ticker), r.updateDate, r.analyst ?? "", r.recc ?? "",
+      shortTicker(r.ticker), r.updateDate, r.updateNote?.note ?? "", r.analyst ?? "", r.recc ?? "",
       r.tp != null ? +r.tp.toFixed(tpDecimals(r.tp)) : null,
       r.upsideModel != null ? +(r.upsideModel * 100).toFixed(2) : null,
       r.upside      != null ? +(r.upside      * 100).toFixed(2) : null,
@@ -715,9 +743,10 @@ export default function ConsensusCheckTable() {
         />
       </div>
 
-      {/* Prices as of — último día de precios (px_last) usado para el Upside Live, igual para todos */}
+      {/* Prices as of — último día de precios (px_last) usado para el Upside Live, igual para todos.
+          A la derecha, la leyenda de la columna Update As Of (sólo si hay algo que marcar). */}
       {pricesAsOf && (
-        <div style={{ display: "flex", marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", marginBottom: 12 }}>
           <span style={{
             display: "inline-flex", alignItems: "center", gap: 8,
             padding: "7px 14px", borderRadius: 9,
@@ -732,6 +761,8 @@ export default function ConsensusCheckTable() {
               {fmtDate(pricesAsOf)}
             </span>
           </span>
+          <UpdateLegend stale={filtered.filter((r) => isStale(r.updateDate)).length}
+            withNote={filtered.filter((r) => r.updateNote).length} />
         </div>
       )}
 
@@ -920,8 +951,10 @@ export default function ConsensusCheckTable() {
                       </button>
                     )}
                     {isPhone && (
-                      <div style={{ fontSize: 9.5, fontWeight: 400, color: "rgba(13,13,56,0.45)", marginTop: 2 }}>
-                        {fmtDate(row.updateDate)}{row.analyst ? ` · ${row.analyst}` : ""}
+                      <div style={{ fontSize: 9.5, fontWeight: 400, color: "rgba(13,13,56,0.45)", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
+                        <ModelUpdateCell compact ticker={shortTicker(row.ticker)} updateDate={row.updateDate} note={row.updateNote}
+                          dateText={fmtDate(row.updateDate)} onOpenModel={() => handleTickerClick(row.ticker)} />
+                        {row.analyst ? <span>· {row.analyst}</span> : null}
                       </div>
                     )}
                   </td>
@@ -932,10 +965,12 @@ export default function ConsensusCheckTable() {
                     fontSize:    11,
                     color:       "rgba(13,13,56,0.62)",
                     fontFamily:  FONT_SECONDARY,
+                    fontVariantNumeric: "tabular-nums",
                     borderRight: `1px solid ${C.BDR}`,
                     whiteSpace:  "nowrap",
                   }}>
-                    {fmtDate(row.updateDate)}
+                    <ModelUpdateCell ticker={shortTicker(row.ticker)} updateDate={row.updateDate} note={row.updateNote}
+                      dateText={fmtDate(row.updateDate)} onOpenModel={() => handleTickerClick(row.ticker)} />
                   </td>}
 
                   {/* Analyst */}
