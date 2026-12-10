@@ -15,6 +15,7 @@ import { bankEffMarketCap, bankPe } from "@/lib/modelMultiples";
 import ModelEstimateChart, { buildEstimateRows, type EstimateMetric, type EstimateRow } from "@/components/deep-dive/ModelEstimateChart";
 import ModelActionBar from "@/components/deep-dive/ModelActionBar";
 import ModelUpdateInfo from "@/components/deep-dive/ModelUpdateInfo";
+import { readFxEop, fmtFxRaw } from "@/lib/analystFx";
 import ReviseModelModal, { ReviseButton } from "@/components/deep-dive/ReviseModelModal";
 import { exportRowsToPdf } from "@/lib/exportPdf";
 import { webModelLink, isLocalModelLink } from "@/lib/modelLink";
@@ -25,6 +26,7 @@ import { computeModelIrr, irrYears } from "@/lib/modelIrr";
 import ModelIrrPanel, { exitMultipleOf, type IrrInputs, type IrrDefaults } from "@/components/deep-dive/ModelIrrPanel";
 import { dcfYears } from "@/lib/modelDcf";
 import ModelDcfPanel, { runDcf, type DcfInputs, type DcfContext } from "@/components/deep-dive/ModelDcfPanel";
+import BankBlendPanel, { runBankBlend, BLEND_DEFAULTS, type BlendInputs, type BlendContext } from "@/components/deep-dive/BankBlendPanel";
 import { buildDcfSheet, buildIrrSheet } from "@/lib/valuationExportSheets";
 
 // ── Estimate-evolution chart metrics (Net Income default) ────────────────────────
@@ -437,6 +439,8 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
   const [irrEdits,     setIrrEdits]     = useState<Partial<IrrInputs>>({});
   const [showDcf,      setShowDcf]      = useState(false);
   const [dcfEdits,     setDcfEdits]     = useState<Partial<DcfInputs>>({});
+  const [blendEdits,   setBlendEdits]   = useState<Partial<BlendInputs>>({});
+  const [showBlend,    setShowBlend]    = useState(false);
   const [revising,     setRevising]     = useState(false);
   // Se incrementa tras una revisión manual para volver a pedir el historial.
   const [reloadKey,    setReloadKey]    = useState(0);
@@ -450,6 +454,7 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
     setSelectedDate("");
     setIrrEdits({});
     setDcfEdits({});
+    setBlendEdits({});
 
     fetch(`/api/companies/${tickerPath(ticker)}/bank-model`)
       .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
@@ -646,6 +651,30 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
   };
   const dcfResult = runDcf(dcfCtx, dcfInputs);
 
+  // ── Blended: DDM + P/BV por ROE ─────────────────────────────────────────────
+  // P/BV = (ROE LT − g) / (Ke − g) sobre el patrimonio controlador del año siguiente; Ke y g
+  // son los del DDM. ROE LT sugerido = ROE del último año proyectado.
+  const blendCtx = useMemo<BlendContext>(() => {
+    const cur = new Date().getFullYear();
+    const projected = enriched.filter(d => d.isEst);
+    const bvRow = projected.find(d => d.year === cur + 1 && d.controllingEquity !== null)
+      ?? projected.find(d => d.year > cur && d.controllingEquity !== null) ?? null;
+    const lastNiYear = [...projected].reverse().find(d => d.controllingNetIncome !== null)?.year;
+    const roe = lastNiYear !== undefined ? roeOf(byYear, lastNiYear) : null;
+    const first = projected[0];
+    return {
+      bvYear:      bvRow?.year ?? null,
+      bv:          bvRow?.controllingEquity ?? null,
+      modelShares: bvRow?.shares ?? null,
+      refMcap:     first?.effMarketCap ?? null,
+      refPrice:    first?.effPrice ?? null,
+      roeDefault:  roe,
+      roeSource:   roe !== null ? `ROE ${lastNiYear}E del modelo (último año proyectado)` : "Sin ROE en el modelo",
+    };
+  }, [enriched, byYear]);
+  const blendInputs: BlendInputs = { ...BLEND_DEFAULTS, ...blendEdits };
+  const blendResult = runBankBlend(blendCtx, blendInputs, dcfInputs.rate, dcfInputs.growth, dcfResult.price);
+
   // ── Loading / error states ─────────────────────────────────────────────────
   if (loading) {
     return (
@@ -696,6 +725,11 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
   };
   const yearColW: React.CSSProperties = isPhone ? { minWidth: 72, width: 72 } : { minWidth: 90, width: 90 };
   const CELL_PAD = "5px 8px";
+
+  // Tooltip de la fila FX EOP: si es tipo de cambio o sólo escala (año en curso).
+  const fxNow = readFxEop(byYear.get(now)?.fxEop ?? null, header.currency, history!.listingCurrency);
+  const fxEopTitle = `fx_eop del modelo: lleva precio × acciones (moneda de cotización${history!.listingCurrency ? ` ${history!.listingCurrency}` : ""}) `
+    + `a la moneda/escala del modelo.\n${now}E: ${fxNow.text}. ${fxNow.detail}`;
 
   function fmtDate(iso: string) {
     const [y, m, d] = iso.split("-");
@@ -950,8 +984,6 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
           <tbody>
             {[
               { label: "Ticker Bloomberg", value: <span style={{ fontWeight: 700, color: C.TXT, ...MONO }}>{header.ticker}</span> },
-              // Fecha de la versión (destacada si >3 meses), contexto vs Fichas PDF y comentario.
-              { label: "Model updated",   value: <ModelUpdateInfo kind="bank" ticker={header.ticker} updateDate={header.updateDate} /> },
               { label: "Recommendation",  value: <ReccBadge recc={header.recc} /> },
               { label: "Initial recommendation price", value: initialPrice !== null
                   ? <span style={{ fontWeight: 700, color: C.TXT, ...MONO }}>{fmtMoney(initialPrice)}</span>
@@ -984,18 +1016,6 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
                       color: upsideCurrent > 0 ? C.GREEN : C.RED,
                     }}>{fmtPct(upsideCurrent, true)}</span>
                   : <span style={{ color: C.TXT2 }}>—</span> },
-              { label: `Implied IRR (${irrHorizon}Y)`, value: irrResult.irr !== null
-                  ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <span style={{
-                        padding: "1px 10px", borderRadius: 4, fontWeight: 800, ...MONO,
-                        background: irrResult.irr >= irrInputs.ke ? "rgba(0,30,175,0.12)" : "rgba(248,72,94,0.12)",
-                        color: irrResult.irr >= irrInputs.ke ? C.GREEN : C.RED,
-                      }}>{fmtPct(irrResult.irr)}</span>
-                      {irrMultiple !== null && (
-                        <span style={{ fontSize: 10.5, color: C.TXT2, ...MONO }}>exit P/BV {irrMultiple.toFixed(1)}x</span>
-                      )}
-                    </span>
-                  : <span style={{ color: C.TXT2 }}>—</span> },
               { label: "DCF value (DDM)", value: dcfResult.price !== null
                   ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                       <span style={{ fontWeight: 800, color: C.TXT, ...MONO }}>{fmtMoney(dcfResult.price)}</span>
@@ -1008,6 +1028,22 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
                       )}
                       <span style={{ fontSize: 10.5, color: C.TXT2, ...MONO }}>
                         Ke {(dcfInputs.rate * 100).toFixed(1)}% · g {(dcfInputs.growth * 100).toFixed(1)}%
+                      </span>
+                    </span>
+                  : <span style={{ color: C.TXT2 }}>—</span> },
+              { label: "Blended value",   value: blendResult.price !== null
+                  ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ fontWeight: 800, color: C.TXT, ...MONO }}>{fmtMoney(blendResult.price)}</span>
+                      {blendResult.upside !== null && (
+                        <span style={{
+                          padding: "1px 10px", borderRadius: 4, fontWeight: 800, ...MONO,
+                          background: blendResult.upside >= 0 ? "rgba(0,30,175,0.12)" : "rgba(248,72,94,0.12)",
+                          color: blendResult.upside >= 0 ? C.GREEN : C.RED,
+                        }}>{fmtPct(blendResult.upside, true)}</span>
+                      )}
+                      <span style={{ fontSize: 10.5, color: C.TXT2, ...MONO }}>
+                        DDM {Math.round(blendInputs.weightDcf * 100)}% · ROE {Math.round((1 - blendInputs.weightDcf) * 100)}%
+                        {blendResult.pbv !== null && ` · P/BV ${blendResult.pbv.toFixed(2)}x`}
                       </span>
                     </span>
                   : <span style={{ color: C.TXT2 }}>—</span> },
@@ -1068,6 +1104,7 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
 
       {/* ── Actions: precio, ficha, versión y export ── */}
       <ModelActionBar
+        kind="bank"
         ticker={ticker}
         price={livePrice && { value: fmtMoney(livePrice.value), date: fmtDate(livePrice.date) }}
         versions={snapshots.map(s => ({ value: s.header.updateDate, label: fmtDate(s.header.updateDate) }))}
@@ -1076,6 +1113,22 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
         onExport={exportToExcel}
         onDelete={isAdmin ? handleDeleteVersion : undefined}
         deleting={deleting}
+        infoGroups={[
+          // Fecha de la versión (destacada si >3 meses), contexto vs Fichas PDF y comentario.
+          { label: "Model updated", node: <ModelUpdateInfo kind="bank" ticker={header.ticker} updateDate={header.updateDate} /> },
+          { label: `Implied IRR (${irrHorizon}Y)`, node: irrResult.irr !== null
+              ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8, height: 30 }}>
+                  <span style={{
+                    padding: "2px 10px", borderRadius: 4, fontWeight: 800, fontSize: 12, ...MONO,
+                    background: irrResult.irr >= irrInputs.ke ? "rgba(0,30,175,0.12)" : "rgba(248,72,94,0.12)",
+                    color: irrResult.irr >= irrInputs.ke ? C.GREEN : C.RED,
+                  }}>{fmtPct(irrResult.irr)}</span>
+                  {irrMultiple !== null && (
+                    <span style={{ fontSize: 10.5, color: C.TXT2, ...MONO }}>exit P/BV {irrMultiple.toFixed(1)}x</span>
+                  )}
+                </span>
+              : <span style={{ color: C.TXT2, fontSize: 12 }}>—</span> },
+        ]}
       />
 
       {/* ── View toggle + TIR ─────────────────────────────────────────────── */}
@@ -1141,6 +1194,24 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
               <span style={{ ...MONO, fontWeight: 800, opacity: 0.85 }}>· {fmtMoney(dcfResult.price)}</span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setShowBlend(v => !v)}
+            aria-pressed={showBlend}
+            style={{
+              display: "inline-flex", alignItems: "center", gap: 6,
+              padding: "4px 12px", borderRadius: 5, cursor: "pointer",
+              border: `1px solid ${C.ACC}`,
+              background: showBlend ? C.ACC : C.WHITE,
+              color:      showBlend ? C.WHITE : C.ACC,
+              fontFamily: FONT_SECONDARY, fontWeight: 700, fontSize: 12.5, letterSpacing: "0.02em",
+            }}
+          >
+            Blended DDM + ROE
+            {blendResult.price !== null && (
+              <span style={{ ...MONO, fontWeight: 800, opacity: 0.85 }}>· {fmtMoney(blendResult.price)}</span>
+            )}
+          </button>
         </div>
       </div>
 
@@ -1169,6 +1240,22 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
           result={dcfResult}
           onChange={patch => setDcfEdits(prev => ({ ...prev, ...patch }))}
           onReset={() => setDcfEdits({})}
+          ccyLabel={ccySuffix(header.currency, header.unit)}
+        />
+      )}
+
+      {showBlend && (
+        <BankBlendPanel
+          inputs={blendInputs}
+          ctx={blendCtx}
+          result={blendResult}
+          ke={dcfInputs.rate}
+          g={dcfInputs.growth}
+          rateStep={dcfInputs.rateStep}
+          dcfPrice={dcfResult.price}
+          onChange={patch => setBlendEdits(prev => ({ ...prev, ...patch }))}
+          onRates={patch => setDcfEdits(prev => ({ ...prev, ...patch }))}
+          onReset={() => setBlendEdits({})}
           ccyLabel={ccySuffix(header.currency, header.unit)}
         />
       )}
@@ -1206,6 +1293,31 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
           </thead>
 
           <tbody>
+            {/* ── FX del analista, tal cual viene en su modelo (arriba del IS) ── */}
+            {([
+              { key: "fx_eop",  label: "FX EOP (mkt cap → modelo)", get: (d?: YearData) => d?.fxEop ?? null,
+                title: fxEopTitle },
+              { key: "fx_cons", label: "FX Consensus",               get: (d?: YearData) => d?.fxConsensus ?? null,
+                title: "fx_consensus del modelo: lleva sus números a la moneda del consenso Bloomberg (1 = misma moneda)." },
+            ]).map(r => (
+              <tr key={r.key} style={{ borderBottom: `1px solid ${C.BDR}` }}>
+                <td title={r.title} style={{
+                  ...labelSticky, padding: CELL_PAD, paddingLeft: 10, background: C.DRV_BG,
+                  fontFamily: FONT_SECONDARY, color: C.TXT2, fontSize: 12, cursor: "help",
+                }}>{r.label}</td>
+                {viewYears.map(yr => {
+                  const v = r.get(byYear.get(yr));
+                  return (
+                    <td key={yr} style={{
+                      ...yearColW, padding: CELL_PAD, textAlign: "center", background: C.DRV_BG,
+                      borderLeft: colBorder(yr), ...MONO, fontSize: 12,
+                      color: v == null || v === 1 ? C.TXT2 : C.TXT, fontWeight: v == null || v === 1 ? 400 : 700,
+                    }}>{fmtFxRaw(v)}</td>
+                  );
+                })}
+              </tr>
+            ))}
+
             {/* Una sección sin filas visibles (Cash Flow en la vista resumida) no se dibuja. */}
             {SECTIONS.filter(s => viewRows(s).length > 0).map(section => (
               <React.Fragment key={section.key}>

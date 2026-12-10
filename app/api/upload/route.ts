@@ -10,12 +10,20 @@ const ALLOWED_TYPES = new Set([
   "application/pdf",
   "application/vnd.ms-powerpoint",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  // Imágenes: sólo para la carpeta sotp/ (SOTP / ejercicios del analista en el deep-dive).
+  "image/png",
+  "image/jpeg",
+  "image/webp",
 ]);
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 const EXT_MAP: Record<string, string> = {
   "application/pdf": "pdf",
   "application/vnd.ms-powerpoint": "ppt",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
 };
 
 // Requiere sesión: la URL prefirmada escribe directo en R2, así que sin este guard
@@ -33,9 +41,12 @@ export async function POST(request: Request) {
     }
     if (!contentType || !ALLOWED_TYPES.has(contentType)) {
       return NextResponse.json(
-        { error: "contentType must be application/pdf, .ppt, or .pptx" },
+        { error: "contentType must be application/pdf, .ppt, .pptx or an image (png/jpg/webp)" },
         { status: 415 }
       );
+    }
+    if (IMAGE_TYPES.has(contentType) && !(typeof folder === "string" && folder.startsWith("sotp/"))) {
+      return NextResponse.json({ error: "Las imágenes sólo se aceptan para SOTP" }, { status: 415 });
     }
 
     const bucket = process.env.R2_BUCKET_NAME;

@@ -26,12 +26,13 @@ export const OVERRIDE_FIELDS: OverrideFieldDef[] = [
   // Los EBITDA / Utilidad editables acá son los HISTÓRICOS: salen de la ficha
   // (trimestrales). Los proyectados (2026E/2027E) NO están en esta lista a propósito —
   // ver PROJECTION_FIELDS abajo.
-  { key: "ebitdaN",     label: "EBITDA (Ac, n)",   group: "EBITDA", scope: "both" },
-  { key: "ebitdaN4",    label: "EBITDA (Ac-1, n-4)",group: "EBITDA", scope: "both" },
+  // Ac / Ac-1 = ACUMULADO del año hasta el trimestre n (YTD) y el mismo tramo del año previo.
+  { key: "ebitdaN",     label: "EBITDA acumulado (Ac, YTD n)",     group: "EBITDA", scope: "both" },
+  { key: "ebitdaN4",    label: "EBITDA acumulado (Ac-1, YTD n-1)", group: "EBITDA", scope: "both" },
   { key: "ebitdaLtm",   label: "EBITDA LTM",       group: "EBITDA", scope: "both" },
 
-  { key: "utilidadN",     label: "Utilidad (Ac, n)",    group: "Utilidad", scope: "both" },
-  { key: "utilidadN4",    label: "Utilidad (Ac-1, n-4)",group: "Utilidad", scope: "both" },
+  { key: "utilidadN",     label: "Utilidad acumulada (Ac, YTD n)",     group: "Utilidad", scope: "both" },
+  { key: "utilidadN4",    label: "Utilidad acumulada (Ac-1, YTD n-1)", group: "Utilidad", scope: "both" },
   { key: "utilidadLtm",   label: "Utilidad LTM",        group: "Utilidad", scope: "both" },
 
   { key: "revenueLtm",  label: "Ventas LTM", group: "Otros", scope: "both" },

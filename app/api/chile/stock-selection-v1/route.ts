@@ -88,6 +88,9 @@ export interface SsV1Company {
   sharesTotal: number | null; // serie TOTAL, millones
 
   // Fundamentales (moneda reportada, millones) ─ a nivel COMPAÑÍA (sin prorratear)
+  // ebitdaN / utilidadN = ACUMULADO del año hasta el trimestre n (YTD: 1Q..nQ del año n);
+  // ebitdaN4 / utilidadN4 = el mismo acumulado del año anterior. Estrictos: si falta un
+  // trimestre de la ventana, null (comparar 6 meses contra 9 inventaría la variación).
   ebitdaN:     number | null;
   ebitdaN4:    number | null;
   ebitdaLtm:   number | null;
@@ -139,6 +142,9 @@ export interface SsV1Payload {
   withPrices: boolean;
   periodN:    string | null;
   periodN4:   string | null;
+  // Etiquetas del acumulado de EBITDA/Utilidad a/a: "9M26" y "9M25" (meses = trimestre × 3).
+  ytdLabel:     string | null;
+  ytdLabelPrev: string | null;
   ltmLabels:  string[];
   periods:    SsV1Period[]; // quarters disponibles (desc), para el selector
   selFy:      number;       // período n activo
@@ -389,6 +395,11 @@ export async function GET(request: NextRequest) {
       if (Number.isFinite(fy) && Number.isFinite(q) && periodMap.has(qKey(fy, q))) { selFy = fy; selQ = q; }
     }
     const nKey = qKey(selFy, selQ), n4Key = qKey(selFy - 1, selQ);
+    // Acumulado del año (YTD) hasta el trimestre n, y el mismo tramo del año anterior: base del
+    // EBITDA / Utilidad a/a (1Q..3Q26 contra 1Q..3Q25 si n = 3Q26).
+    const ytdKeys     = Array.from({ length: selQ }, (_, i) => qKey(selFy, i + 1));
+    const ytdPrevKeys = Array.from({ length: selQ }, (_, i) => qKey(selFy - 1, i + 1));
+    const ytdLabelOf  = (fy: number) => `${selQ * 3}M${String(fy).slice(2)}`;
     const ltmKeys: number[] = []; { let f = selFy, q = selQ; for (let i = 0; i < 4; i++) { ltmKeys.push(qKey(f, q)); q--; if (q === 0) { q = 4; f--; } } }
     // Ventana LTM de un año antes (n-4) y año calendario previo al de las proyecciones:
     // son las bases contra las que la tabla de índices calcula el crecimiento de EBITDA.
@@ -464,6 +475,13 @@ export async function GET(request: NextRequest) {
     };
     // Año calendario reportado: el período anual ("A") de la ficha tal cual; si no lo trae,
     // la suma de sus trimestres (estricto: con los 4 trimestres o nada).
+    // Acumulado del año hasta n (prev = el mismo tramo del año anterior). Igual que Resumen de
+    // Resultados: primero la columna "Acumulado" / "Acumulado n-1" de la ficha si es de ese
+    // trimestre; si no viene, la suma de los trimestres (estricta). La columna manda porque con
+    // re-expresión (Argentina, IAS 29) la suma de trimestres no da el acumulado reportado.
+    const ytdOf = (f: Fund, metric: string, prev: boolean): number | null =>
+      f.ytd?.get(metric)?.get(prev ? qKey(selFy - 1, selQ) : nKey)
+        ?? sumStrict(f, metric, prev ? ytdPrevKeys : ytdKeys);
     const fyOf = (f: Fund, metric: string, year: number): number | null =>
       f.annual?.get(metric)?.get(year) ?? sumStrict(f, metric, [1, 2, 3, 4].map((q) => qKey(year, q)));
     const latestOf = (mm: Map<number, number> | undefined): number | null => {
@@ -606,8 +624,8 @@ export async function GET(request: NextRequest) {
         ssCurrency: f.currency, projCurrency: model?.currency ?? null,
         series, sharesTotal,
         rec: coRec?.rec ?? null, recDate: coRec?.recDate ?? null, tp: coRec?.tp ?? null,
-        ebitdaN: at(f, "ebitda", nKey), ebitdaN4: at(f, "ebitda", n4Key), ebitdaLtm: ltmSum(f, "ebitda"),
-        utilidadN: at(f, "utilidad", nKey), utilidadN4: at(f, "utilidad", n4Key), utilidadLtm: ltmSum(f, "utilidad"),
+        ebitdaN: ytdOf(f, "ebitda", false), ebitdaN4: ytdOf(f, "ebitda", true), ebitdaLtm: ltmSum(f, "ebitda"),
+        utilidadN: ytdOf(f, "utilidad", false), utilidadN4: ytdOf(f, "utilidad", true), utilidadLtm: ltmSum(f, "utilidad"),
         revenueLtm: ltmSum(f, "revenue"), ebitLtm: ltmSum(f, "ebit"),
         debtN: at(f, "debt", nKey), debtN4: at(f, "debt", n4Key),
         equityN: at(f, "equity", nKey), equityN4: at(f, "equity", n4Key),
@@ -651,6 +669,8 @@ export async function GET(request: NextRequest) {
       withPrices,
       periodN: selFy ? labelOf(selFy, selQ) : null,
       periodN4: selFy ? labelOf(selFy - 1, selQ) : null,
+      ytdLabel:     selFy ? ytdLabelOf(selFy) : null,
+      ytdLabelPrev: selFy ? ytdLabelOf(selFy - 1) : null,
       ltmLabels, periods, selFy, selQ, companies, indexLevels,
       returnsAsOf, returnsSource, returnsMatched, returnsRows: retRows.length,
       fichaCount: companies.filter((c) => c.fundSource === "ficha").length,

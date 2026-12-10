@@ -20,6 +20,9 @@ export interface Fund {
   metrics: Map<string, Map<number, number>>;      // métrica → qKey → valor (serie TOTAL)
   sharesSeries: Map<string, Map<number, number>>; // "A" | "B" → qKey → acciones (millones)
   annual?: Map<string, Map<number, number>>;      // sólo ficha: métrica → año → valor del período "A"
+  // Columnas "Acumulado" / "Acumulado n-1" de la ficha (period_type "Y"): métrica → qKey del
+  // último trimestre que acumulan (el de n-1 con year − 1) → valor. Las usa el a/a acumulado.
+  ytd?: Map<string, Map<number, number>>;
 }
 
 const put = (mm: Map<string, Map<number, number>>, k: string, key: number, v: number) => {
@@ -51,8 +54,9 @@ export const FICHA_LINES: { metric: string; section: string; line: string; serie
 /** Fundamentales de todas las fichas cargadas, por ticker normalizado ("ANDINAB CI"). */
 export async function loadFichaFunds(): Promise<Map<string, Fund>> {
   const rows = await prisma.fichaStatement.findMany({
-    // Sin la columna LTM ("L"): Stock Selection arma su LTM sumando trimestres.
-    where: { periodType: { in: ["A", "Q"] }, OR: FICHA_LINES.map(({ section, line }) => ({ section, line })) },
+    // Sin la columna LTM ("L"): Stock Selection arma su LTM sumando trimestres. Sí las
+    // columnas Acumulado ("Y"), base del EBITDA / Utilidad a/a.
+    where: { periodType: { in: ["A", "Q", "Y"] }, OR: FICHA_LINES.map(({ section, line }) => ({ section, line })) },
     select: { ticker: true, currency: true, periodType: true, year: true, quarter: true, section: true, line: true, value: true },
   });
   const byLine = new Map(FICHA_LINES.map((m) => [`${m.section}|${m.line}`, m]));
@@ -63,12 +67,14 @@ export async function loadFichaFunds(): Promise<Map<string, Fund>> {
     if (!k || !m) continue;
     let f = out.get(k);
     if (!f) {
-      f = { currency: r.currency === "USD" ? "USD" : "CLP", metrics: new Map(), sharesSeries: new Map(), annual: new Map() };
+      f = { currency: r.currency === "USD" ? "USD" : "CLP", metrics: new Map(), sharesSeries: new Map(), annual: new Map(), ytd: new Map() };
       out.set(k, f);
     }
     const v = Number(r.value);
     if (r.periodType === "A") {
       if (!m.series) put(f.annual!, m.metric, r.year, v);
+    } else if (r.periodType === "Y") {
+      if (!m.series) put(f.ytd!, m.metric, qKey(r.year, r.quarter), v);
     } else {
       put(m.series ? f.sharesSeries : f.metrics, m.series ?? m.metric, qKey(r.year, r.quarter), v);
     }

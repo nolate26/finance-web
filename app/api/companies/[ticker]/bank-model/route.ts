@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
 // ── Types ──────────────────────────────────────────────────────────────────────
 export interface BankFinancialRow {
   year:               number;
+  // FX del analista (por año), igual que en ModelFinancialRow.
+  fxConsensus:        number | null;   // modelo → moneda del consenso
+  fxEop:              number | null;   // market cap → moneda del modelo
   // Income Statement
   netInterestIncome:  number | null;
   netFeeIncome:       number | null;
@@ -90,11 +93,14 @@ export interface BankModelSnapshot {
 export interface BankModelHistoryPayload {
   snapshots: BankModelSnapshot[];
   livePrice: { value: number; date: string } | null;
+  // Moneda de cotización (empresas_industrias_v2.moneda), para interpretar el fx_eop.
+  listingCurrency: string | null;
 }
 
 // ── Helper ─────────────────────────────────────────────────────────────────────
 type RawBankFinancials = {
   year: number;
+  fxConsensus: number | null; fxEop: number | null;
   netInterestIncome: number | null; netFeeIncome: number | null; treasuryIncome: number | null;
   otherIncome: number | null; revenue: number | null; nim: number | null;
   riskAdjustedNim: number | null; provisionExpenses: number | null; cor: number | null;
@@ -117,7 +123,9 @@ type RawBankFinancials = {
 function mapRow(r: RawBankFinancials): BankFinancialRow {
   return {
     year:                       r.year,
-    netInterestIncome:          r.netInterestIncome          ?? null,
+    fxConsensus:                r.fxConsensus                ?? null,
+    fxEop:                      r.fxEop                      ?? null,
+    netInterestIncome:         r.netInterestIncome          ?? null,
     netFeeIncome:               r.netFeeIncome               ?? null,
     treasuryIncome:             r.treasuryIncome             ?? null,
     otherIncome:                r.otherIncome                ?? null,
@@ -194,7 +202,7 @@ export async function GET(
         financials: {
           orderBy: { year: "asc" },
           select: {
-            year: true,
+            year: true, fxConsensus: true, fxEop: true,
             netInterestIncome: true, netFeeIncome: true, treasuryIncome: true,
             otherIncome: true, revenue: true, nim: true, riskAdjustedNim: true,
             provisionExpenses: true, cor: true, nplRatio: true, totalCoverageRatio: true,
@@ -223,11 +231,17 @@ export async function GET(
 
     // Precio de mercado más reciente (px_last). Match case-insensitive: los tickers difieren
     // en casing/espacios entre tablas (price_range_52w está limpio; el param viene de empresas).
-    const priceRow = await prisma.priceRange52w.findFirst({
-      where:   { ticker },
-      orderBy: { date: "desc" },
-      select:  { pxLast: true, date: true },
-    });
+    const [priceRow, empresa] = await Promise.all([
+      prisma.priceRange52w.findFirst({
+        where:   { ticker },
+        orderBy: { date: "desc" },
+        select:  { pxLast: true, date: true },
+      }),
+      prisma.empresasIndustriasV2.findFirst({
+        where:  { tickerBloomberg: { equals: ticker, mode: "insensitive" } },
+        select: { moneda: true },
+      }).catch(() => null),
+    ]);
     const livePrice = priceRow
       ? { value: priceRow.pxLast, date: priceRow.date.toISOString().slice(0, 10) }
       : null;
@@ -254,7 +268,9 @@ export async function GET(
       })),
     }));
 
-    return NextResponse.json({ snapshots, livePrice } satisfies BankModelHistoryPayload);
+    return NextResponse.json({
+      snapshots, livePrice, listingCurrency: empresa?.moneda?.trim().toUpperCase() || null,
+    } satisfies BankModelHistoryPayload);
   } catch (e) {
     console.error("[bank-model]", e);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

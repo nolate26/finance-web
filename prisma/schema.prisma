@@ -721,6 +721,25 @@ model ModelUpdateNote {
   @@map("model_update_notes")
 }
 
+// SOTP / ejercicio rápido del analista (imagen o PDF) adjunto al modelo de una compañía o
+// banco. Botón "SOTP" de la barra del deep-dive. No depende de la versión del modelo: se
+// muestra el más reciente y el historial. El archivo vive en R2 (carpeta sotp/).
+model ModelSotp {
+  id         Int      @id @default(autoincrement())
+  kind       String   @db.VarChar(10)                    // "company" | "bank"
+  ticker     String   @db.VarChar(100)                   // ticker Bloomberg (MAYÚSCULA)
+  fileUrl    String   @map("file_url") @db.VarChar(1000)
+  fileKey    String?  @map("file_key") @db.VarChar(500)  // key en R2, para borrar el objeto
+  mimeType   String   @map("mime_type") @db.VarChar(100) // image/png | image/jpeg | image/webp | application/pdf
+  fileName   String?  @map("file_name") @db.VarChar(300)
+  note       String?  @db.VarChar(500)                   // comentario del analista
+  uploadedBy String?  @map("uploaded_by") @db.VarChar(255)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([kind, ticker, createdAt])
+  @@map("model_sotp")
+}
+
 model BankHeader {
   ticker      String   @db.VarChar(100)
   updateDate  DateTime @map("update_date") @db.Date

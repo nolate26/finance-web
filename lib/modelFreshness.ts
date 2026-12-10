@@ -5,6 +5,18 @@
 /** Un modelo con más de ~3 meses sin actualizar se destaca. */
 export const STALE_DAYS = 92;
 
+/**
+ * Cómo se marca un modelo desactualizado, igual en todas las vistas. El manual PATRIA no
+ * tiene amarillo ni rojo: el "fondo amarillo clarito" es patria-light-orange (#FFBB8D) muy
+ * diluido, y la "letra roja" es patria-pink (#F8485E), el negativo de la paleta.
+ */
+export const STALE_STYLE = {
+  text:   "#F8485E",                    // patria-pink
+  bg:     "#FFEBDC",                    // patria-light-orange ~30% sobre blanco (pill)
+  cellBg: "#FFF5EE",                    // ídem ~15%, fondo de la celda completa
+  border: "rgba(255,107,6,0.40)",       // patria-orange
+} as const;
+
 const DAY = 86_400_000;
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 

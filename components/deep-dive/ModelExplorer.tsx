@@ -15,6 +15,7 @@ import { companyEffMarketCapDetailed, companyEv, companyEvEbitda, companyPe, typ
 import ModelEstimateChart, { buildEstimateRows, buildRecommendationRows, type EstimateMetric, type EstimateRow } from "@/components/deep-dive/ModelEstimateChart";
 import ModelActionBar from "@/components/deep-dive/ModelActionBar";
 import ModelUpdateInfo from "@/components/deep-dive/ModelUpdateInfo";
+import { readFxEop, fmtFxRaw } from "@/lib/analystFx";
 import ReviseModelModal, { ReviseButton } from "@/components/deep-dive/ReviseModelModal";
 import { exportRowsToPdf } from "@/lib/exportPdf";
 import { webModelLink, isLocalModelLink } from "@/lib/modelLink";
@@ -727,6 +728,11 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
   const yearColW: React.CSSProperties = isPhone ? { minWidth: 72, width: 72 } : { minWidth: 90, width: 90 };
   const CELL_PAD = "5px 8px";
 
+  // Tooltip de la fila FX EOP: si es tipo de cambio o sólo escala (año en curso).
+  const fxNow = readFxEop(byYear.get(now)?.fxEop ?? null, header.currency, history!.listingCurrency);
+  const fxEopTitle = `fx_eop del modelo: lleva precio × acciones (moneda de cotización${history!.listingCurrency ? ` ${history!.listingCurrency}` : ""}) `
+    + `a la moneda/escala del modelo. Mueve market cap, múltiplos, TIR y DCF.\n${now}E: ${fxNow.text}. ${fxNow.detail}`;
+
   // ── Format update date for display ────────────────────────────────────────
   function fmtDate(iso: string) {
     const [y, m, d] = iso.split("-");
@@ -1033,8 +1039,6 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
           <tbody>
             {[
               { label: "Ticker Bloomberg", value: <span style={{ fontWeight: 700, color: C.TXT, ...MONO }}>{header.ticker}</span> },
-              // Fecha de la versión (destacada si >3 meses), contexto vs Fichas PDF y comentario.
-              { label: "Model updated",   value: <ModelUpdateInfo kind="company" ticker={header.ticker} updateDate={header.updateDate} /> },
               { label: "Recommendation",  value: <ReccBadge recc={header.recc} /> },
               { label: "Initial recommendation price",    value: initialPrice !== null
                   ? <span style={{ fontWeight: 700, color: C.TXT, ...MONO }}>{fmtSmall(initialPrice)}</span>
@@ -1065,16 +1069,6 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
                       background: upsideCurrent > 0 ? "rgba(0,30,175,0.12)" : "rgba(248,72,94,0.12)",
                       color: upsideCurrent > 0 ? C.GREEN : C.RED,
                     }}>{fmtPct(upsideCurrent)}</span>
-                  : <span style={{ color: C.TXT2 }}>—</span> },
-              { label: `Implied IRR (${irrHorizon}Y)`, value: irrResult.irr !== null
-                  ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <span style={{
-                        padding: "1px 10px", borderRadius: 4, fontWeight: 800, ...MONO,
-                        background: irrResult.irr >= irrInputs.ke ? "rgba(0,30,175,0.12)" : "rgba(248,72,94,0.12)",
-                        color: irrResult.irr >= irrInputs.ke ? C.GREEN : C.RED,
-                      }}>{fmtPct(irrResult.irr, true)}</span>
-                      <span style={{ fontSize: 10.5, color: C.TXT2, ...MONO }}>exit P/E {irrInputs.exitPe.toFixed(1)}x</span>
-                    </span>
                   : <span style={{ color: C.TXT2 }}>—</span> },
               { label: "DCF value",       value: dcfResult.price !== null
                   ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -1149,6 +1143,7 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
 
       {/* ── Actions: precio, ficha, versión y export ── */}
       <ModelActionBar
+        kind="company"
         ticker={ticker}
         price={livePrice && {
           value: fmtSmall(livePrice.value),
@@ -1162,6 +1157,20 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
         onExport={exportToExcel}
         onDelete={isAdmin ? handleDeleteVersion : undefined}
         deleting={deleting}
+        infoGroups={[
+          // Fecha de la versión (destacada si >3 meses), contexto vs Fichas PDF y comentario.
+          { label: "Model updated", node: <ModelUpdateInfo kind="company" ticker={header.ticker} updateDate={header.updateDate} /> },
+          { label: `Implied IRR (${irrHorizon}Y)`, node: irrResult.irr !== null
+              ? <span style={{ display: "inline-flex", alignItems: "center", gap: 8, height: 30 }}>
+                  <span style={{
+                    padding: "2px 10px", borderRadius: 4, fontWeight: 800, fontSize: 12, ...MONO,
+                    background: irrResult.irr >= irrInputs.ke ? "rgba(0,30,175,0.12)" : "rgba(248,72,94,0.12)",
+                    color: irrResult.irr >= irrInputs.ke ? C.GREEN : C.RED,
+                  }}>{fmtPct(irrResult.irr, true)}</span>
+                  <span style={{ fontSize: 10.5, color: C.TXT2, ...MONO }}>exit P/E {irrInputs.exitPe.toFixed(1)}x</span>
+                </span>
+              : <span style={{ color: C.TXT2, fontSize: 12 }}>—</span> },
+        ]}
       />
 
       {/* ── View toggle: ficha resumida ↔ detalle completo ─────────────────── */}
@@ -1306,6 +1315,31 @@ export default function ModelExplorer({ ticker, consensusEstimates = [], valuati
           </thead>
 
           <tbody>
+            {/* ── FX del analista, tal cual viene en su modelo (arriba del IS) ── */}
+            {([
+              { key: "fx_eop",  label: "FX EOP (mkt cap → modelo)", get: (d: YearData) => d.fxEop,
+                title: fxEopTitle },
+              { key: "fx_cons", label: "FX Consensus",               get: (d: YearData) => d.fxConsensus,
+                title: "fx_consensus del modelo: lleva sus números a la moneda del consenso Bloomberg (1 = misma moneda)." },
+            ]).map(r => (
+              <tr key={r.key} style={{ borderBottom: `1px solid ${C.BDR}` }}>
+                <td title={r.title} style={{
+                  ...labelSticky, padding: CELL_PAD, paddingLeft: 10, background: C.DRV_BG,
+                  fontFamily: FONT_SECONDARY, color: C.TXT2, fontSize: 12, cursor: "help",
+                }}>{r.label}</td>
+                {viewYears.map(yr => {
+                  const v = r.get(byYear.get(yr)!);
+                  return (
+                    <td key={yr} style={{
+                      ...yearColW, padding: CELL_PAD, textAlign: "center", background: C.DRV_BG,
+                      borderLeft: colBorder(yr), ...MONO, fontSize: 12,
+                      color: v == null || v === 1 ? C.TXT2 : C.TXT, fontWeight: v == null || v === 1 ? 400 : 700,
+                    }}>{fmtFxRaw(v)}</td>
+                  );
+                })}
+              </tr>
+            ))}
+
             {/* ── Standard sections ───────────────────────────────────────── */}
             {SECTIONS.map(section => (
               <React.Fragment key={section.key}>

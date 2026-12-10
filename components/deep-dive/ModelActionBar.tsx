@@ -2,6 +2,7 @@
 
 import { ArrowLeft, FileDown, FileSpreadsheet, Trash2 } from "lucide-react";
 import LastFichaButton from "@/components/deep-dive/LastFichaButton";
+import SotpButton from "@/components/deep-dive/SotpButton";
 import { PATRIA, FONT_SECONDARY, TEXT, BORDER } from "@/lib/patriaTheme";
 
 // Barra entre el panel del modelo y la tabla, compartida por compañías y bancos. Va en
@@ -35,6 +36,7 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
 }
 
 interface Props {
+  kind:            "company" | "bank";
   ticker:          string;
   /** Precio de mercado usado en los años proyectados. null = no hay. */
   price:           { value: string; date: string; note?: string } | null;
@@ -46,16 +48,20 @@ interface Props {
   /** Sólo llega para admin. */
   onDelete?:       () => void;
   deleting:        boolean;
+  /** Grupos de lectura extra, a continuación de "Last ficha" (Model updated, TIR…). */
+  infoGroups?:     { label: string; node: React.ReactNode }[];
 }
 
 export default function ModelActionBar({
-  ticker, price, versions, selectedVersion, onSelectVersion, onExport, onDelete, deleting,
+  kind, ticker, price, versions, selectedVersion, onSelectVersion, onExport, onDelete, deleting, infoGroups,
 }: Props) {
   const latest = versions[0]?.value;
 
   return (
     <div style={{
-      display: "flex", alignItems: "flex-end", gap: "12px 22px", flexWrap: "wrap",
+      // flex-start: Model updated puede tener dos líneas (fecha + comentario) y los rótulos
+      // de los grupos deben quedar alineados arriba.
+      display: "flex", alignItems: "flex-start", gap: "12px 22px", flexWrap: "wrap",
       padding: "10px 14px", background: PATRIA.white,
       border: `1px solid ${BORDER.base}`, borderRadius: 10,
     }}>
@@ -80,6 +86,14 @@ export default function ModelActionBar({
       <Group label="Last ficha">
         <LastFichaButton ticker={ticker} />
       </Group>
+
+      <Group label="SOTP">
+        <SotpButton kind={kind} ticker={ticker} />
+      </Group>
+
+      {infoGroups?.map(g => (
+        <Group key={g.label} label={g.label}>{g.node}</Group>
+      ))}
 
       {/* El margen empuja este grupo y el siguiente a la derecha; si no caben, bajan. */}
       <div style={{ marginLeft: "auto" }}>

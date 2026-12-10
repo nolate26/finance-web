@@ -73,6 +73,9 @@ export interface ModelHistoryPayload {
   // `marketCap` es el de Bloomberg (unidades de moneda) y sólo entra en juego cuando el header
   // tiene has_series (dual-class); null en filas anteriores al 2026-09-16.
   livePrice: { value: number; date: string; marketCap: number | null } | null;
+  // Moneda de cotización (empresas_industrias_v2.moneda). Con ella el explorer interpreta el
+  // fx_eop del analista: tipo de cambio si difiere de la moneda del modelo, escala si no.
+  listingCurrency: string | null;
 }
 
 // Keep backward compat alias
@@ -176,11 +179,17 @@ export async function GET(
 
     // Precio de mercado más reciente (px_last). Match case-insensitive: los tickers difieren
     // en casing/espacios entre tablas (price_range_52w está limpio; el param viene de empresas).
-    const priceRow = await prisma.priceRange52w.findFirst({
-      where:   { ticker },
-      orderBy: { date: "desc" },
-      select:  { pxLast: true, date: true, marketCap: true },
-    });
+    const [priceRow, empresa] = await Promise.all([
+      prisma.priceRange52w.findFirst({
+        where:   { ticker },
+        orderBy: { date: "desc" },
+        select:  { pxLast: true, date: true, marketCap: true },
+      }),
+      prisma.empresasIndustriasV2.findFirst({
+        where:  { tickerBloomberg: { equals: ticker, mode: "insensitive" } },
+        select: { moneda: true },
+      }).catch(() => null),
+    ]);
     const livePrice = priceRow
       ? { value: priceRow.pxLast, date: priceRow.date.toISOString().slice(0, 10), marketCap: priceRow.marketCap ?? null }
       : null;
@@ -208,7 +217,9 @@ export async function GET(
       })),
     }));
 
-    return NextResponse.json({ snapshots, livePrice } satisfies ModelHistoryPayload);
+    return NextResponse.json({
+      snapshots, livePrice, listingCurrency: empresa?.moneda?.trim().toUpperCase() || null,
+    } satisfies ModelHistoryPayload);
   } catch (e) {
     console.error("[model]", e);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

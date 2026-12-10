@@ -5,7 +5,7 @@ import { Pencil, Plus, Check, X, Clock, MessageSquareText } from "lucide-react";
 import { PATRIA, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
 import { tickerPath } from "@/lib/issuer";
 import { useIsSignedIn } from "@/lib/useIsAdmin";
-import { STALE_DAYS, ageDays, ageText, authorOf, fmtDay } from "@/lib/modelFreshness";
+import { STALE_DAYS, STALE_STYLE, ageDays, ageText, authorOf, fmtDay } from "@/lib/modelFreshness";
 import type { ModelNotesPayload, ModelFichaRef } from "@/app/api/companies/[ticker]/model-notes/route";
 
 // Fila "Model updated" de la tabla de info del deep-dive (ModelExplorer y BankModelExplorer).
@@ -98,9 +98,9 @@ export default function ModelUpdateInfo({ kind, ticker, updateDate }: {
           title={stale ? `Más de 3 meses sin actualizar (${days} días)` : `${days} días desde la actualización`}
           style={{
             ...chip, fontVariantNumeric: "tabular-nums",
-            background: stale ? "rgba(255,107,6,0.10)" : "#F5F7FD",
-            color:      stale ? "#B84D04" : PATRIA.darkBlue,
-            border: `1px solid ${stale ? "rgba(255,107,6,0.45)" : "rgba(13,13,56,0.12)"}`,
+            background: stale ? STALE_STYLE.bg : "#F5F7FD",
+            color:      stale ? STALE_STYLE.text : PATRIA.darkBlue,
+            border: `1px solid ${stale ? STALE_STYLE.border : "rgba(13,13,56,0.12)"}`,
           }}>
           {stale && <Clock size={11} />}
           {fmtDay(updateDate)}

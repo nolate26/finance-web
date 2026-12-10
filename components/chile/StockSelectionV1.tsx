@@ -604,7 +604,8 @@ const idxVisibleCols = (g: Group, expanded: Set<string>): ColDef[] => {
   return [cols.find((c) => c.id === (g.id === "ebitdaUsd" ? "ebitda26Var" : g.primary)) ?? cols[0]];
 };
 
-function buildGroups(periodN: string | null, periodN4: string | null, returnsAsOf: string | null): Group[] {
+// ytdN / ytdP: etiquetas del acumulado del año ("9M26" / "9M25") para EBITDA y Utilidad a/a.
+function buildGroups(ytdN: string | null, ytdP: string | null, returnsAsOf: string | null): Group[] {
   const mnCol = (id: string, label: string, color = NUM): ColDef => ({
     id, label, align: "right", sortVal: num(id),
     render: (r) => ({ text: fmtMn(r.v[id]), color: r.v[id] == null || isNM(r.v[id]) ? NM_TEXT : color }),
@@ -633,8 +634,8 @@ function buildGroups(periodN: string | null, periodN4: string | null, returnsAsO
       tint: RET_TINT, headBg: RET_HEAD,
       cols: [retCol("retMonth", "Mes"), retCol("retYtd", "YTD"), retCol("retYear", "Año"), retCol("ret3y", "L3Y a."), retCol("ret5y", "L5Y a.")] },
     { id: "size", title: "Tamaño / EV", hint: "M.Cap, deuda neta y firm value — USD mn", cols: [mnCol("mcap", "M.Cap"), mnCol("dn", "DN"), mnCol("fv", "FV", TEXT1)] },
-    { id: "ebitdaRep", title: "EBITDA a/a", hint: `EBITDA reportado, trimestre ${periodN4 ?? "n-4"} → ${periodN ?? "n"} — USD mn`, collapsible: true, primary: "ebitdaVar", cols: [mnCol("ebitdaN4", "Ac-1"), mnCol("ebitdaN", "Ac"), retCol("ebitdaVar", "Var%")] },
-    { id: "utilRep", title: "Utilidad a/a", hint: `Utilidad reportada, trimestre ${periodN4 ?? "n-4"} → ${periodN ?? "n"} — USD mn`, collapsible: true, primary: "utilVar", cols: [mnCol("utilidadN4", "Ac-1"), mnCol("utilidadN", "Ac"), retCol("utilVar", "Var%")] },
+    { id: "ebitdaRep", title: `EBITDA a/a${ytdN ? ` · ${ytdN}` : ""}`, hint: `EBITDA reportado acumulado del año (YTD), ${ytdP ?? "año anterior"} → ${ytdN ?? "año actual"} — USD mn`, collapsible: true, primary: "ebitdaVar", cols: [mnCol("ebitdaN4", ytdP ?? "Ac-1"), mnCol("ebitdaN", ytdN ?? "Ac"), retCol("ebitdaVar", "Var%")] },
+    { id: "utilRep", title: `Utilidad a/a${ytdN ? ` · ${ytdN}` : ""}`, hint: `Utilidad reportada acumulada del año (YTD), ${ytdP ?? "año anterior"} → ${ytdN ?? "año actual"} — USD mn`, collapsible: true, primary: "utilVar", cols: [mnCol("utilidadN4", ytdP ?? "Ac-1"), mnCol("utilidadN", ytdN ?? "Ac"), retCol("utilVar", "Var%")] },
     { id: "ebitdaUsd", title: "EBITDA", hint: "EBITDA LTM y estimado 2026E / 2027E — USD mn", collapsible: true, primary: "ebitdaLtmUsd", cols: [mnCol("ebitdaLtmUsd", "LTM"), mnCol("ebitda26Usd", "2026E"), mnCol("ebitda27Usd", "2027E")] },
     { id: "fvEbitda", title: "FV/EBITDA", collapsible: true, primary: "fvEbitda26", cols: [xCol("fvEbitdaLtm", "LTM"), xCol("fvEbitda26", "2026E"), xCol("fvEbitda27", "2027E")] },
     { id: "utilUsd", title: "Utilidad", hint: "Utilidad LTM y estimada 2026E / 2027E — USD mn", collapsible: true, primary: "utilLtmUsd", cols: [mnCol("utilLtmUsd", "LTM"), mnCol("util26Usd", "2026E"), mnCol("util27Usd", "2027E")] },
@@ -809,7 +810,7 @@ export default function StockSelectionV1() {
 
   const changePeriod = (key: string) => { setSelPeriod(key); load(data?.withPrices ?? false, key); };
 
-  const groupDefs = useMemo(() => buildGroups(data?.periodN ?? null, data?.periodN4 ?? null, data?.returnsAsOf ?? null), [data]);
+  const groupDefs = useMemo(() => buildGroups(data?.ytdLabel ?? null, data?.ytdLabelPrev ?? null, data?.returnsAsOf ?? null), [data]);
   // "Ver todo en detalle": despliega todos los grupos colapsables de una vez; el segundo
   // clic vuelve a la vista resumida de siempre (sólo los múltiplos clave abiertos).
   const collapsibleIds = useMemo(() => groupDefs.filter((g) => g.collapsible).map((g) => g.id), [groupDefs]);
@@ -988,6 +989,7 @@ export default function StockSelectionV1() {
 
   // ── Metodología (una tarjeta por grupo de columnas) ──────────────────────────
   const pN = data.periodN ?? "n", pN4 = data.periodN4 ?? "n-4", ltmLbl = data.ltmLabels.join(" + ");
+  const ytdN = data.ytdLabel ?? "YTD", ytdP = data.ytdLabelPrev ?? "YTD-1";
   type MethItem = { k: string; f?: string; v?: string };
   const methodology: { title: string; wide?: boolean; items: MethItem[] }[] = [
     { title: "Convenciones y fuentes", wide: true, items: [
@@ -1017,12 +1019,12 @@ export default function StockSelectionV1() {
       { k: "DN", v: "deuda neta del período n (línea “Total Net Debt” del Balance Sheet de la ficha), → USD." },
       { k: "FV", f: "M.Cap + DN", v: "firm value (enterprise value)." },
     ] },
-    { title: `EBITDA Y/Y — ${pN4} → ${pN} (USD mn)`, items: [
-      { k: "Ac-1 / Ac", v: `EBITDA reportado del trimestre ${pN4} y del trimestre ${pN}, convertidos a USD (÷ TC si CLP).` },
+    { title: `EBITDA Y/Y — acumulado ${ytdP} → ${ytdN} (USD mn)`, items: [
+      { k: "Ac-1 / Ac", v: `EBITDA reportado ACUMULADO del año (YTD), 1Q a ${data.selQ}Q de ${data.selFy - 1} (${ytdP}) y de ${data.selFy} (${ytdN}), convertidos a USD (÷ TC si CLP). Sale de las columnas “Acumulado n-1” / “Acumulado” de la ficha (igual que Resumen de Resultados); si no vienen, suma de los trimestres, y si falta uno, “—”.` },
       { k: "Var%", f: "Ac / Ac-1 − 1", v: "variación interanual (neutra al TC). “NM” si la base es ≤ 0 o si el período actual es negativo: el % no tiene sentido económico." },
     ] },
-    { title: `Utilidad Y/Y — ${pN4} → ${pN} (USD mn)`, items: [
-      { k: "Ac-1 / Ac", v: `utilidad neta reportada del trimestre ${pN4} y del trimestre ${pN}, convertidas a USD (÷ TC si CLP).` },
+    { title: `Utilidad Y/Y — acumulado ${ytdP} → ${ytdN} (USD mn)`, items: [
+      { k: "Ac-1 / Ac", v: `utilidad neta controladora ACUMULADA del año (YTD), 1Q a ${data.selQ}Q de ${data.selFy - 1} (${ytdP}) y de ${data.selFy} (${ytdN}), convertidas a USD (÷ TC si CLP). Sale de las columnas “Acumulado n-1” / “Acumulado” de la ficha (igual que Resumen de Resultados); si no vienen, suma de los trimestres, y si falta uno, “—”.` },
       { k: "Var%", f: "Ac / Ac-1 − 1", v: "variación interanual (neutra al TC). “NM” si la base es ≤ 0 o si el período actual es negativo: el % no tiene sentido económico." },
     ] },
     { title: "EBITDA (USD mn)", items: [

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, Clock, Eye, EyeOff, MessageSquareText, Search, X } from "lucide-react";
 import ModelUpdateCell from "@/components/latam/ModelUpdateCell";
-import { isStale } from "@/lib/modelFreshness";
+import { isStale, STALE_STYLE } from "@/lib/modelFreshness";
 import type { ConsensusCheckPayload, ConsensusCheckRow } from "@/app/api/latam/consensus-check/route";
 import type { SheetDef } from "@/lib/exportExcel";
 import ExportButtons from "@/components/ExportButtons";
@@ -114,9 +114,10 @@ function UpdateLegend({ stale, withNote }: { stale: number; withNote: number }) 
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 14, fontSize: 11, color: "rgba(13,13,56,0.62)", fontFamily: FONT_SECONDARY }}>
       {stale > 0 && (
-        <span style={item} title="Modelos con más de 3 meses desde la última actualización">
-          <Clock size={11} strokeWidth={2.4} style={{ color: "#B84D04" }} />
-          <b style={{ color: "#B84D04", fontVariantNumeric: "tabular-nums" }}>{stale}</b> &gt; 3 meses sin actualizar
+        <span title="Modelos con más de 3 meses desde la última actualización"
+          style={{ ...item, padding: "3px 9px", borderRadius: 6, background: STALE_STYLE.bg, border: `1px solid ${STALE_STYLE.border}`, color: STALE_STYLE.text, fontWeight: 700 }}>
+          <Clock size={12} strokeWidth={2.6} />
+          <b style={{ fontVariantNumeric: "tabular-nums", fontWeight: 800 }}>{stale}</b> modelos con más de 3 meses sin actualizar
         </span>
       )}
       {withNote > 0 && (
@@ -976,6 +977,8 @@ export default function ConsensusCheckTable() {
                     fontVariantNumeric: "tabular-nums",
                     borderRight: `1px solid ${C.BDR}`,
                     whiteSpace:  "nowrap",
+                    // Desactualizado (> 3 meses): la celda completa teñida, no sólo la fecha.
+                    background:  isStale(row.updateDate) ? STALE_STYLE.cellBg : undefined,
                   }}>
                     <ModelUpdateCell ticker={shortTicker(row.ticker)} updateDate={row.updateDate} note={row.updateNote}
                       dateText={fmtDate(row.updateDate)} onOpenModel={() => handleTickerClick(row.ticker)} />

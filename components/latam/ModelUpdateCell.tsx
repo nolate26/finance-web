@@ -4,17 +4,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock, MessageSquareText, ArrowUpRight, X } from "lucide-react";
 import { PATRIA, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
-import { STALE_DAYS, ageDays, ageText, authorOf, fmtDay } from "@/lib/modelFreshness";
+import { STALE_DAYS, STALE_STYLE, ageDays, ageText, authorOf, fmtDay } from "@/lib/modelFreshness";
 
-// Celda "Update As Of" de Analyst Estimates. Sutil a propósito: la tabla tiene decenas de
-// filas y sólo debe resaltar lo que pide atención.
-//   · Modelo con más de 3 meses: fecha en naranja con un reloj (misma regla que el deep-dive).
+// Celda "Update As Of" de Analyst Estimates.
+//   · Modelo con más de 3 meses (misma regla que el deep-dive): se marca fuerte — fecha en
+//     una pastilla naranja clara con letra rosada, reloj y "> 3M"; la tabla además tiñe la
+//     celda completa (STALE_STYLE.cellBg). Tiene que saltar a la vista que no está al día.
 //   · Con contexto del analista (model_update_notes, el comentario de "Model updated" en el
 //     deep-dive): un ícono de nota que abre un pop-up con el comentario.
 
 export interface UpdateNote { note: string; updatedBy: string | null; updatedAt: string }
-
-const STALE_TXT = "#B84D04";   // patria-orange oscurecido para texto chico (contraste AA)
 
 export default function ModelUpdateCell({ ticker, updateDate, note, dateText, onOpenModel, compact = false }: {
   ticker: string;
@@ -31,16 +30,26 @@ export default function ModelUpdateCell({ ticker, updateDate, note, dateText, on
 
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}>
-      <span
-        title={stale ? `Más de 3 meses sin actualizar · ${ageText(days)}` : ageText(days)}
-        style={{
-          display: "inline-flex", alignItems: "center", gap: 3,
-          color: stale ? STALE_TXT : compact ? TEXT.muted : TEXT.label,
-          fontWeight: stale ? 700 : 400,
-        }}>
-        {stale && <Clock size={compact ? 9 : 10} strokeWidth={2.4} />}
-        {dateText}
-      </span>
+      {stale ? (
+        <span
+          title={`Modelo desactualizado: más de 3 meses sin actualizar (${ageText(days)})`}
+          style={{
+            display: "inline-flex", alignItems: "center", gap: 4,
+            padding: compact ? "0 5px" : "1px 6px", borderRadius: 4,
+            background: STALE_STYLE.bg, border: `1px solid ${STALE_STYLE.border}`,
+            color: STALE_STYLE.text, fontWeight: 800,
+          }}>
+          <Clock size={compact ? 9 : 11} strokeWidth={2.6} />
+          {dateText}
+          <span style={{ fontSize: compact ? 8.5 : 9.5, fontWeight: 800, letterSpacing: "0.04em", opacity: 0.9 }}>
+            &gt;3M
+          </span>
+        </span>
+      ) : (
+        <span title={ageText(days)} style={{ color: compact ? TEXT.muted : TEXT.label }}>
+          {dateText}
+        </span>
+      )}
       {note && (
         <button
           ref={btnRef}
@@ -142,9 +151,9 @@ function NotePopover({ anchor, ticker, updateDate, days, stale, note, onClose, o
           <span>Modelo del <b style={{ color: PATRIA.darkBlue }}>{fmtDay(updateDate)}</b></span>
           <span style={{
             display: "inline-flex", alignItems: "center", gap: 3, padding: "0 6px", borderRadius: 3, fontSize: 10.5, fontWeight: 700,
-            color: stale ? STALE_TXT : TEXT.label,
-            background: stale ? "rgba(255,107,6,0.10)" : "#F5F7FD",
-            border: `1px solid ${stale ? "rgba(255,107,6,0.40)" : "rgba(13,13,56,0.10)"}`,
+            color: stale ? STALE_STYLE.text : TEXT.label,
+            background: stale ? STALE_STYLE.bg : "#F5F7FD",
+            border: `1px solid ${stale ? STALE_STYLE.border : "rgba(13,13,56,0.10)"}`,
           }}>
             {stale && <Clock size={9} strokeWidth={2.4} />}
             {ageText(days)}{stale ? " · desactualizado" : ""}
