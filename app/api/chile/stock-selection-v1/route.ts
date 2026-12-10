@@ -12,6 +12,7 @@ import {
   type Fund, type ModelPick,
 } from "@/lib/ssFichaModel";
 import { loadSsUniverse } from "@/lib/ssUniverse";
+import { AGG_TICKER_LIST } from "@/lib/ssReturnTickers";
 
 export const dynamic = "force-dynamic";
 
@@ -138,6 +139,13 @@ export interface SsV1Period { fy: number; q: number; label: string; }
 // y los agregados por índice se calculan ponderando a los miembros.
 export interface IndexLevel { price: number | null; currency: string | null }
 
+/** Retornos de un índice o de la cuota de un fondo: decimales; 3y y 5y anualizados. */
+export interface AggReturn {
+  retMonth: number | null; retYtd: number | null; retYear: number | null;
+  ret3y: number | null; ret5y: number | null;
+  asOf: string; // YYYY-MM-DD
+}
+
 export interface SsV1Payload {
   withPrices: boolean;
   periodN:    string | null;
@@ -156,6 +164,9 @@ export interface SsV1Payload {
   returnsSource:   string | null;
   returnsMatched:  number;        // series de la vista con retorno
   returnsRows:     number;        // filas totales del snapshot
+  // Retornos de los índices y de las cuotas de los fondos, por ticker (ver lib/ssReturnTickers). No
+  // cuentan en returnsMatched, que es sobre las filas de compañías.
+  aggReturns:     Record<string, AggReturn>;
   // Cobertura de las fuentes nuevas en el período n (sobre las compañías mostradas).
   fichaCount:      number;
   modelCount:      number;
@@ -367,6 +378,11 @@ export async function GET(request: NextRequest) {
       s.retAsOf = rr.asOf.toISOString().slice(0, 10);
       returnsMatched++;
     };
+    const aggReturns: Record<string, AggReturn> = {};
+    for (const t of AGG_TICKER_LIST) {
+      const rr = retByBbg.get(t);
+      if (rr) aggReturns[t] = { retMonth: rr.retMonth, retYtd: rr.retYtd, retYear: rr.retYear, ret3y: rr.ret3y, ret5y: rr.ret5y, asOf: rr.asOf.toISOString().slice(0, 10) };
+    }
     // Fecha del snapshot: la más reciente de la tabla. El script carga un solo lote, así
     // que en la práctica es una sola fecha para todos.
     const returnsAsOf = retRows.length
@@ -672,7 +688,7 @@ export async function GET(request: NextRequest) {
       ytdLabel:     selFy ? ytdLabelOf(selFy) : null,
       ytdLabelPrev: selFy ? ytdLabelOf(selFy - 1) : null,
       ltmLabels, periods, selFy, selQ, companies, indexLevels,
-      returnsAsOf, returnsSource, returnsMatched, returnsRows: retRows.length,
+      returnsAsOf, returnsSource, returnsMatched, returnsRows: retRows.length, aggReturns,
       fichaCount: companies.filter((c) => c.fundSource === "ficha").length,
       modelCount: companies.filter((c) => c.projSource === "model").length,
     };

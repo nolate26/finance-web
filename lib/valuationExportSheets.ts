@@ -10,6 +10,7 @@
  * Misma lógica que la web (lib/modelDcf, lib/modelIrr):
  *  • DCF valorado a hoy, período = (31-dic − fecha) / 365, año en curso sólo por la parte
  *    por correr (MIN(1, período)), perpetuidad descontada con el factor del último año.
+ *    Bancos (closedYears): años completos, período = año − año de la fecha de valoración.
  *  • TIR = XIRR de los flujos totales al accionista en sus fechas.
  */
 import * as XLSX from "xlsx-js-style";
@@ -100,6 +101,8 @@ export interface DcfSheetInput {
   rate:         number;
   growth:       number;
   includeCurrent: boolean;
+  /** Años calendario cerrados (bancos): `asOf` es el 31-dic previo al primer flujo. */
+  closedYears?: boolean;
   /** Flujo terminal: null = el sugerido. En fcff el sugerido es el FCFF del último año (va como fórmula). */
   terminalOverride: number | null;
   terminalSuggested: number | null;
@@ -133,8 +136,9 @@ export function buildDcfSheet(d: DcfSheetInput) {
   s.num(R_RATE, 1, d.rate, style("input", NF.pct));
   s.text(R_G, 0, "Crecimiento perpetuidad (g)");
   s.num(R_G, 1, d.growth, style("input", NF.pct));
-  s.text(6, 0, "Año en curso");
-  s.text(6, 1, d.includeCurrent ? "Incluido (sólo lo que queda)" : "Excluido (primer flujo = año siguiente completo)", style("plain", undefined, "left"));
+  s.text(6, 0, d.closedYears ? "Flujos" : "Año en curso");
+  s.text(6, 1, d.closedYears ? `Años calendario completos (primer flujo = ${d.flows[0]?.year})`
+    : d.includeCurrent ? "Incluido (sólo lo que queda)" : "Excluido (primer flujo = año siguiente completo)", style("plain", undefined, "left"));
   const DATE = Sheet.ref(R_DATE, 1, true), RATE = Sheet.ref(R_RATE, 1, true), G = Sheet.ref(R_G, 1, true);
 
   // ── Tabla de flujos: columna A = concepto, B.. = años de flujo ──
@@ -151,8 +155,9 @@ export function buildDcfSheet(d: DcfSheetInput) {
 
   // Período (años desde la fecha al 31-dic del año)
   rowOf.period = r;
-  s.text(r, 0, "Período (años al 31-dic)", style("sub", undefined, "left"));
-  d.flows.forEach((f, i) => s.fx(r, col(i), `MAX(0,(DATE(${f.year},12,31)-${DATE})/365)`, f.period, style("sub", NF.per)));
+  s.text(r, 0, d.closedYears ? "Período (años completos)" : "Período (años al 31-dic)", style("sub", undefined, "left"));
+  d.flows.forEach((f, i) => s.fx(r, col(i),
+    d.closedYears ? `${f.year}-YEAR(${DATE})` : `MAX(0,(DATE(${f.year},12,31)-${DATE})/365)`, f.period, style("sub", NF.per)));
   r++;
 
   if (d.mode === "fcff") {

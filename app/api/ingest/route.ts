@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { normalizeTicker } from '@/lib/issuer';
 import { normBBG } from '@/lib/bbg';
+import { AGG_TICKER_LIST } from '@/lib/ssReturnTickers';
 import { notify } from '@/lib/notify';
 import { previousHeader } from '@/lib/modelRevision';
 import { missingFromMaster, masterMissingMessage } from '@/lib/masterTickers';
@@ -115,6 +116,55 @@ export async function POST(request: Request) {
       case 'PerformanceAttribution':
         await prisma.performanceAttribution.createMany({ data: rows, skipDuplicates: true });
         break;
+      // Performance attribution de los fondos de Brasil (pa_brasil_to_db.py, en la PC del usuario): cada payload trae
+      // el Excel COMPLETO de un mes → se reemplaza cada (fecha, fondo). Una fila inválida
+      // rechaza todo el envío: una tabla de sectores a medias es peor que no cargarla.
+      case 'BzPerformanceAttribution': {
+        const bps = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+        const bzRows = (rows as any[]).map((r) => ({
+          reportDate:  new Date(r.reportDate),
+          fund:        String(r.fund ?? '').trim(),
+          period:      String(r.period ?? ''),
+          section:     String(r.section ?? ''),
+          rank:        Number(r.rank),
+          label:       String(r.label ?? '').trim(),
+          officialBps: bps(r.officialBps),
+          ibovBps:     bps(r.ibovBps),
+          diffBps:     bps(r.diffBps),
+          sourceFile:  r.sourceFile ?? null,
+        }));
+        const invalid = bzRows.findIndex(
+          (r) =>
+            isNaN(r.reportDate.getTime()) || !r.fund || !r.label || !Number.isInteger(r.rank) ||
+            !['MTD', 'YTD'].includes(r.period) ||
+            !['sector', 'total', 'best', 'worst'].includes(r.section) ||
+            r.officialBps === null,
+        );
+        if (bzRows.length === 0 || invalid >= 0) {
+          return NextResponse.json(
+            {
+              error: bzRows.length === 0
+                ? 'Payload sin filas. No se borró nada.'
+                : `Fila ${invalid + 1} inválida: ${JSON.stringify(rows[invalid])}. No se escribió nada.`,
+            },
+            { status: 400 },
+          );
+        }
+        const reports = dedupeBy(
+          bzRows.map(({ reportDate, fund }) => ({ reportDate, fund })),
+          (r) => `${r.reportDate.toISOString()}|${r.fund}`,
+        );
+        const [{ count: bzReplaced }] = await prisma.$transaction([
+          prisma.bzPerformanceAttribution.deleteMany({ where: { OR: reports } }),
+          prisma.bzPerformanceAttribution.createMany({ data: bzRows }),
+        ]);
+        return NextResponse.json({
+          success: true,
+          message: `Attribution Brasil ${reports.map((r) => `${r.fund} ${r.reportDate.toISOString().slice(0, 10)}`).join(', ')}: ${bzReplaced} filas reemplazadas, ${bzRows.length} escritas.`,
+          replaced: bzReplaced,
+          written: bzRows.length,
+        });
+      }
       // 'ProyeccionesFinancieras' se eliminó (2026-11-18): las proyecciones salen de los
       // modelos del analista (AnalystModel / BankModel). Un envío viejo cae en el default (400).
       // Excel de rentabilidades (rentabilidades_to_db.py): cada payload trae el informe
@@ -517,9 +567,10 @@ export async function POST(request: Request) {
           : null;
 
         // Cruce: un ticker que no homologa contra empresas_industrias_v2 queda invisible
-        // en Stock Selection. Se devuelve la lista para que el script lo muestre.
+        // en Stock Selection (salvo los de índices y fondos, que cruzan por lib/ssReturnTickers).
+        // Se devuelve la lista para que el script lo muestre.
         const empresas = await prisma.empresasIndustriasV2.findMany({ select: { tickerBloomberg: true } });
-        const known = new Set(empresas.map((e) => normBBG(e.tickerBloomberg)).filter(Boolean));
+        const known = new Set([...empresas.map((e) => normBBG(e.tickerBloomberg)).filter(Boolean), ...AGG_TICKER_LIST]);
         const orphans = snapRows.map((r) => r.tickerBBG as string).filter((t) => !known.has(t));
 
         return NextResponse.json({

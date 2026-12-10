@@ -15,6 +15,10 @@
  * ya corrido está en la deuda neta de hoy. Por defecto el año en curso queda fuera y el
  * primer flujo es el año siguiente completo.
  *
+ * Bancos (`closedYears`): años calendario CERRADOS, sin fracciones. El primer flujo es un año
+ * completo con período 1, el siguiente 2, etc.; o sea, se valora al 31-dic del año anterior
+ * al primer flujo (parte en 2027 → al 31-dic-2026; parte en 2026 → al 31-dic-2025).
+ *
  * Como la TIR, se calcula sobre AGREGADOS en la escala de los financials y el precio por
  * acción sale por razón contra el market cap efectivo:
  *   precio implícito = precio de referencia × patrimonio / market cap efectivo
@@ -30,6 +34,7 @@ export interface DcfParams {
   rate:           number;                    // WACC (empresas) o Ke (bancos), decimal
   growth:         number;                    // crecimiento terminal g, decimal
   asOf:           Date;                      // fecha de valoración (hoy)
+  closedYears?:   boolean;                   // años completos con período 1, 2, 3… (bancos); ignora asOf
   flowOverrides?: Record<number, number>;    // año → flujo editado
   terminalFlow:   number | null;             // flujo base de la perpetuidad (año N)
   bridge:         number;                    // EV → patrimonio: deuda neta + minoritarios (0 en bancos)
@@ -39,7 +44,7 @@ export interface DcfParams {
 
 export interface DcfFlow {
   year:     number;
-  period:   number;   // años desde hoy hasta el 31-dic del año (días / 365)
+  period:   number;   // años desde hoy hasta el 31-dic del año (días / 365); 1, 2, 3… con closedYears
   fraction: number;   // parte del año que entra (< 1 sólo en el año en curso)
   fullFlow: number;   // flujo del año completo (con edición)
   flow:     number;   // flujo que entra = fullFlow × fraction
@@ -88,8 +93,8 @@ export function computeModelDcf(years: DcfYearInput[], p: DcfParams): DcfResult 
   const flows: DcfFlow[] = years.map(y => {
     const ov       = p.flowOverrides?.[y.year];
     const fullFlow = ov ?? y.flow ?? 0;
-    const period   = yearsUntilEnd(y.year, p.asOf);
-    const fraction = Math.min(1, period);
+    const period   = p.closedYears ? y.year - years[0].year + 1 : yearsUntilEnd(y.year, p.asOf);
+    const fraction = p.closedYears ? 1 : Math.min(1, period);
     const flow     = fullFlow * fraction;
     const df       = Math.pow(1 + p.rate, -period);
     return { year: y.year, period, fraction, fullFlow, flow, edited: ov !== undefined, df, pv: flow * df };

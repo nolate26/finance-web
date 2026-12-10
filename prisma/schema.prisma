@@ -115,6 +115,29 @@ model PerformanceAttribution {
   @@map("performance_attribution")
 }
 
+// Performance attribution mensual de los fondos de Brasil (Patria Long Biased / Long Only)
+// vs Ibovespa, en puntos base. Excel PA_DD_MM_YYYY.xlsx, cargado por
+// pa_brasil_to_db.py → /api/ingest 'BzPerformanceAttribution', que
+// REEMPLAZA las filas de cada (fecha, fondo) del payload.
+//   period:  MTD | YTD
+//   section: sector | total | best | worst
+// La clave usa rank (orden en la tabla del Excel) y no label: un nombre podría repetirse.
+model BzPerformanceAttribution {
+  reportDate  DateTime @map("report_date") @db.Date
+  fund        String   @db.VarChar(100)
+  period      String   @db.VarChar(3)
+  section     String   @db.VarChar(10)
+  rank        Int
+  label       String   @db.VarChar(200)
+  officialBps Float?   @map("official_bps")
+  ibovBps     Float?   @map("ibov_bps")
+  diffBps     Float?   @map("diff_bps")
+  sourceFile  String?  @map("source_file") @db.VarChar(255)
+
+  @@id([reportDate, fund, period, section, rank])
+  @@map("bz_performance_attribution")
+}
+
 // latam_equity_snapshots y beta_sensitivity se eliminaron el 2026-11-23 junto con sus
 // vistas (la página /latam con Perf. Attribution y Beta Exposure): feeds detenidos.
 // Respaldo en backups/ y DROP en prisma/sql/phase_b1_drop_2026-11-23.sql.

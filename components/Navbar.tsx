@@ -14,6 +14,7 @@ import {
   Menu, X, DatabaseZap, Wrench, Link2, Globe2,
 } from "lucide-react";
 import { useIsAdmin } from "@/lib/useIsAdmin";
+import CompanySearchButton from "@/components/CompanySearchButton";
 
 // `adminOnly`: la pestaña no se muestra a usuarios sin rol admin (la página y sus APIs
 // además exigen el rol por su cuenta).
@@ -549,8 +550,11 @@ export default function Navbar() {
         <NavGroup tabs={g2.tabs} pathname={pathname} onNavigate={router.push} />
       </div>
 
+      {/* Buscador de compañías: presente en todas las vistas y en todos los anchos. */}
+      <CompanySearchButton />
+
       {/* ── DERECHA, bajo 1280px — hamburguesa ─────────────────────────────────
-          `ml-auto` la pega al borde: el nombre de la vista queda a la izquierda,
+          El `ml-auto` de la lupa pega a ambas al borde: el nombre de la vista queda a la izquierda,
           junto al logo, y no flotando en el medio. 48×48: el mínimo cómodo para
           el pulgar en la esquina (con 40px se erraba seguido). */}
       <button
@@ -558,7 +562,7 @@ export default function Navbar() {
         onClick={() => setDrawer(true)}
         aria-label="Abrir navegación"
         aria-expanded={drawer}
-        className="min-[1280px]:hidden flex items-center justify-center flex-shrink-0 ml-auto"
+        className="min-[1280px]:hidden flex items-center justify-center flex-shrink-0"
         style={{
           width: 48, height: 48, borderRadius: 12,
           background: "rgba(13,13,56,0.05)", border: "1px solid rgba(13,13,56,0.12)",

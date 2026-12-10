@@ -45,5 +45,6 @@ export const config = {
     "/api/upload/:path*",
     "/api/planning/:path*",
     "/api/links/:path*",
+    "/api/fondos/attribution-bz",
   ],
 };

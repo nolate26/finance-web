@@ -37,6 +37,9 @@ export interface DcfContext {
   currentYear:    number;
   /** Fecha de valoración (hoy). */
   asOf:           Date;
+  /** Años calendario cerrados (bancos): flujos completos con período 1, 2, 3… en vez de
+   *  días / 365; la fecha de valoración pasa a ser el 31-dic previo al primer flujo. */
+  closedYears?:   boolean;
   /** [fcff] Serie completa del modelo (históricos + proyectados), en orden. */
   fcffSeries?:    FcffYearInput[];
   /** [ddm] Flujos proyectados (dividendos + recompras). */
@@ -68,6 +71,7 @@ export interface DcfRun extends DcfResult {
  *  • No: flujos desde el año siguiente completo.
  *  • Sí: el año en curso entra sólo por la parte que queda.
  * En ambos el puente usa la deuda neta y los minoritarios al cierre del año en curso.
+ * Con `ctx.closedYears` (bancos) el toggle sólo elige el primer año: siempre entra completo.
  * Los años proyectados ya cerrados (modelo atrasado) no entran: su caja ya ocurrió.
  */
 export function runDcf(ctx: DcfContext, i: DcfInputs, rate = i.rate, growth = i.growth): DcfRun {
@@ -78,7 +82,8 @@ export function runDcf(ctx: DcfContext, i: DcfInputs, rate = i.rate, growth = i.
     ? dcfYears(lines.filter(l => l.isEst && keep(l.year)).map(l => ({ year: l.year, flow: l.fcff })))
     : dcfYears((ctx.years ?? []).filter(y => keep(y.year)));
 
-  const stubYear = years[0]?.year === cur ? cur : null;
+  const stubYear = !ctx.closedYears && years[0]?.year === cur ? cur : null;
+  const asOf     = ctx.closedYears && years[0] ? new Date(years[0].year - 1, 11, 31) : ctx.asOf;
   const elapsed  = stubYear !== null ? 1 - Math.min(1, yearsUntilEnd(cur, ctx.asOf)) : 0;
   // Puente: deuda neta y minoritarios al cierre del año en curso (también con el año parcial).
   const bridgeYear  = stubYear ?? (years[0]?.year ?? cur + 1) - 1;
@@ -91,14 +96,14 @@ export function runDcf(ctx: DcfContext, i: DcfInputs, rate = i.rate, growth = i.
   const lastFlow = last ? flowOv?.[last.year] ?? last.flow ?? 0 : 0;
 
   const result = computeModelDcf(years, {
-    rate, growth, asOf: ctx.asOf,
+    rate, growth, asOf, closedYears: ctx.closedYears,
     flowOverrides: flowOv,
     terminalFlow:  i.terminalFlow ?? ctx.terminalFor(growth, lastFlow),
     bridge:        bridgeItems.reduce((s, b) => s + (i.bridgeOverrides[b.key] ?? b.value ?? 0), 0),
     refMcap:       ctx.refMcap,
     refPrice:      ctx.refPrice,
   });
-  return { ...result, asOf: ctx.asOf, stubYear, elapsed, lines, bridgeItems };
+  return { ...result, asOf, stubYear, elapsed, lines, bridgeItems };
 }
 
 interface Props {
@@ -334,13 +339,15 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
             </Field>
 
             {hasCurrent && (
-              <Field label="Año en curso" hint={inputs.includeCurrent
+              <Field label={ctx.closedYears ? "Primer año" : "Año en curso"} hint={ctx.closedYears
+                ? `Primer flujo: ${inputs.includeCurrent ? ctx.currentYear : ctx.currentYear + 1} completo`
+                : inputs.includeCurrent
                 ? `Sólo lo que queda de ${ctx.currentYear} (${fmtPct(Math.min(1, yearsUntilEnd(ctx.currentYear, ctx.asOf)))})`
                 : `Primer flujo: ${ctx.currentYear + 1} completo`}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: C.TXT, padding: "5px 0" }}>
                   <input type="checkbox" checked={inputs.includeCurrent}
                     onChange={e => onChange({ includeCurrent: e.target.checked })} />
-                  Incluir lo que queda de {ctx.currentYear}E
+                  {ctx.closedYears ? `Partir desde ${ctx.currentYear}E` : `Incluir lo que queda de ${ctx.currentYear}E`}
                 </span>
               </Field>
             )}
@@ -382,12 +389,12 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
           <div className="scroll-x">
             <table style={{ borderCollapse: "collapse", width: "100%", minWidth: 120 + cols.length * 86 }}>
               <thead>
-                {/* Período de descuento: años desde hoy al 31-dic, sólo en los años de flujo. */}
+                {/* Período de descuento (años desde hoy al 31-dic, o 1, 2, 3… con años cerrados), sólo en los años de flujo. */}
                 <tr>
                   <th style={{ ...th, background: C.SOFT, color: C.TXT2, textAlign: "left", fontWeight: 600, fontSize: 11 }}>Período</th>
                   {cols.map(y => (
                     <th key={y} style={{ ...th, background: C.SOFT, color: C.SUB, fontSize: 11.5 }}>
-                      {flowOf.get(y)?.period.toFixed(2) ?? "—"}
+                      {flowOf.get(y)?.period.toFixed(ctx.closedYears ? 0 : 2) ?? "—"}
                     </th>
                   ))}
                 </tr>
@@ -483,9 +490,11 @@ export default function ModelDcfPanel({ mode, inputs, defaults, ctx, result, onC
                 Al EV se le resta la deuda neta y los minoritarios al cierre de {ctx.currentYear}E.</>
             : <>Se descuentan los dividendos + recompras al Ke; perpetuidad = flujo terminal × (1 + g) / (Ke − g). El flujo terminal
                 sugerido es Net Income × (1 − g / ROE): lo que el banco puede repartir y aun así crecer su patrimonio a g.</>}
-          {" "}Se valora a hoy ({fmtDate(result.asOf)}): cada flujo cae el 31-dic de su año y se descuenta por los años que faltan
-          hasta ahí (días / 365){result.stubYear !== null ? <>; de {result.stubYear} entra sólo la parte del año por correr</> : null}.
-          El precio sale de patrimonio / market cap actual × precio actual, en la misma escala del modelo.
+          {" "}{ctx.closedYears
+            ? <>Se usan años calendario completos: se valora al {fmtDate(result.asOf)} y los flujos se descuentan 1, 2, 3… años.</>
+            : <>Se valora a hoy ({fmtDate(result.asOf)}): cada flujo cae el 31-dic de su año y se descuenta por los años que faltan
+                hasta ahí (días / 365){result.stubYear !== null ? <>; de {result.stubYear} entra sólo la parte del año por correr</> : null}.</>}
+          {" "}El precio sale de patrimonio / market cap actual × precio actual, en la misma escala del modelo.
         </p>
       </div>
     </div>

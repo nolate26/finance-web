@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import CarteraView from "@/components/fondos/CarteraView";
 import ReturnsDashboard from "@/components/fondos/ReturnsDashboard";
 import PerformanceAttribution from "@/components/fondos/PerformanceAttribution";
+import BrazilAttribution from "@/components/fondos/BrazilAttribution";
 import { RefreshCw, AlertCircle, ChevronLeft, ChevronRight } from "lucide-react";
 
 type Region = "Chile" | "LATAM" | "Brazil";
@@ -48,9 +49,13 @@ const FUND_ATTR_MAP: Record<string, string> = {
   "Moneda_Latin_America_Equities_(LX)": "MLE",
   Glory: "GLORY",
   Mercer: "MERCER",
-  // Brasil: aún sin datos; ajustar al valor de la columna FUND cuando se suba.
-  Patria_Long_Biased_Master_FIM: "PATRIA LONG BIASED",
-  Patria_LO_Master_FIA: "PATRIA LONG ONLY",
+};
+
+// Brasil tiene su propio informe (por sector vs Ibovespa + 10 best / 10 worst, en bps), de
+// bz_performance_attribution. diffLabel: el encabezado que usa el Excel en cada hoja.
+const BRAZIL_ATTR: Record<string, { fundId: string; diffLabel: string }> = {
+  Patria_Long_Biased_Master_FIM: { fundId: "PATRIA LONG BIASED", diffLabel: "Diff" },
+  Patria_LO_Master_FIA: { fundId: "PATRIA LONG ONLY", diffLabel: "vs Oficial" },
 };
 
 // ── Business-ordered fund names per region ────────────────────────────────────
@@ -449,10 +454,18 @@ export default function FondosPage() {
 
       {/* ── Attribution tab ───────────────────────────────────────────────────── */}
       {activeTab === "attribution" && (
-        <PerformanceAttribution
-          fundId={FUND_ATTR_MAP[selectedFundName]}
-          displayName={selectedDisplayName}
-        />
+        BRAZIL_ATTR[selectedFundName] ? (
+          <BrazilAttribution
+            key={selectedFundName}
+            {...BRAZIL_ATTR[selectedFundName]}
+            displayName={selectedDisplayName}
+          />
+        ) : (
+          <PerformanceAttribution
+            fundId={FUND_ATTR_MAP[selectedFundName]}
+            displayName={selectedDisplayName}
+          />
+        )
       )}
     </div>
   );

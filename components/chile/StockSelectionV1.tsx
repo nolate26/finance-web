@@ -11,7 +11,8 @@ import StockSelectionFreshness from "./StockSelectionFreshness";
 import { downloadExcel, type SheetDef } from "@/lib/exportExcel";
 import { OVERRIDE_FIELDS, PROJECTION_FIELDS, affectedCols } from "@/lib/ssOverrideFields";
 import { normName, buildOrder, FIXED_KEY, type OrdenPayload } from "@/lib/chileCompanyOrder";
-import type { SsV1Company, SsV1Payload, SsV1Series, IndexLevel } from "@/app/api/chile/stock-selection-v1/route";
+import type { SsV1Company, SsV1Payload, SsV1Series, IndexLevel, AggReturn } from "@/app/api/chile/stock-selection-v1/route";
+import { fundTicker, indexTicker } from "@/lib/ssReturnTickers";
 import type { IndexMembershipPayload } from "@/app/api/chile/index-membership/route";
 import type { CarterasPayload } from "@/app/api/chile/carteras/route";
 import { normBBG } from "@/lib/bbg";
@@ -414,12 +415,31 @@ export const toUnitKey = (imCompany: string): string => {
   return k;
 };
 
-export interface IndexAggRow { index: string; count: number; v: Record<string, number | null> }
+/** De dónde salen los retornos de una fila agregada (índice o fondo). */
+interface AggRet {
+  retTicker?: string | null; // ticker del índice / cuota del fondo (null = sin ticker definido)
+  retAsOf?: string | null;   // fecha de esos retornos
+}
+export interface IndexAggRow extends AggRet { index: string; count: number; v: Record<string, number | null> }
+
+// Retornos de una fila agregada: los del ticker propio del índice o del fondo en Bloomberg,
+// nunca el promedio ponderado de los de sus miembros (ignora flujos y rebalanceo). Sin ticker
+// o sin fila en el snapshot → en blanco.
+function aggReturnOf(retTicker: string | null, returns: Record<string, AggReturn> | undefined) {
+  const ret = retTicker ? returns?.[retTicker] : undefined;
+  const retV: Record<string, number | null> = {};
+  for (const f of RET_FIELDS) retV[f] = ret?.[f] ?? null;
+  return { retV, src: { retTicker, retAsOf: ret?.asOf ?? null } };
+}
+const aggRetTitle = (a: AggRet): string =>
+  a.retAsOf ? `Retorno de ${a.retTicker} al ${fmtDate(a.retAsOf)} · Bloomberg`
+  : a.retTicker ? `Sin retornos cargados para ${a.retTicker}` : "Sin ticker de retornos definido";
 
 function computeIndexAggregates(
   membership: IndexMembershipPayload | null,
   unitMap: Map<string, AggUnit>,
-  indexLevels?: Record<string, IndexLevel>,
+  indexLevels: Record<string, IndexLevel> | undefined,
+  aggReturns: Record<string, AggReturn> | undefined,
 ): IndexAggRow[] {
   if (!membership) return [];
   interface Acc { alloc: Alloc; mcap: number | null; div: number; count: number }
@@ -442,17 +462,14 @@ function computeIndexAggregates(
   return membership.indices.map((idx) => {
     const a = acc.get(idx);
     const lvl = indexLevels?.[idx];
-    if (!a) return { index: idx, count: 0, v: {} };
+    const { retV, src } = aggReturnOf(indexTicker(idx), aggReturns);
+    if (!a) return { index: idx, count: 0, v: retV, ...src };
     const v = computeV(a.mcap, a.alloc);
     v.divYield = a.mcap != null && a.mcap > 0 ? a.div / a.mcap : null; // payout no agrega; se usa Σdividendos
-    // Precio y crecimientos: nivel real del índice + retornos con la metodología de las
-    // compañías (sólo IPSA/IGPA los tienen; el resto queda en blanco). NO se aproximan.
+    // Precio: nivel real del índice (sólo IPSA/IGPA lo tienen; el resto queda en blanco).
     v.price = lvl?.price ?? null;
-    // Retornos del índice: en blanco. Los de las compañías vienen del snapshot de
-    // Bloomberg por ticker, y un índice no tiene ticker en esa tabla. Ponderar los de
-    // los miembros daría un número que no es el retorno del índice, así que no se aproxima.
-    for (const f of RET_FIELDS) v[f] = null;
-    return { index: idx, count: a.count, v };
+    Object.assign(v, retV);
+    return { index: idx, count: a.count, v, ...src };
   });
 }
 
@@ -481,7 +498,7 @@ const addEb = (t: EbAcc, u: AggUnit, w: number, on: boolean): void => {
 };
 const fvEb = (e: EbAcc): number | null => (e.mcap != null && e.dn != null ? e.mcap + e.dn : null);
 
-export interface FundAggRow {
+export interface FundAggRow extends AggRet {
   fondo: string;
   count: number;    // posiciones que entraron al sumaproducto
   missing: number;  // posiciones del snapshot cuyo ticker ya no resuelve a una unidad
@@ -492,6 +509,7 @@ function computeFundAggregates(
   carteras: CarterasPayload | null,
   unitMap: Map<string, AggUnit>,
   unitByTicker: Map<string, TickerUnitRef>,
+  aggReturns: Record<string, AggReturn> | undefined,
 ): FundAggRow[] {
   if (!carteras?.fondos.length) return [];
   interface Acc {
@@ -531,7 +549,8 @@ function computeFundAggregates(
 
   return carteras.fondos.map((fondo) => {
     const a = acc.get(fondo);
-    if (!a) return { fondo, count: 0, missing: 0, v: {} };
+    const { retV, src } = aggReturnOf(fundTicker(fondo), aggReturns);
+    if (!a) return { fondo, count: 0, missing: 0, v: retV, ...src };
     const v = computeV(a.mcap, a.alloc);
     // payout no agrega: el yield sale de la suma de dividendos estimados sobre el M.Cap.
     v.divYield = a.mcap != null && a.mcap > 0 ? a.div / a.mcap : null;
@@ -539,17 +558,15 @@ function computeFundAggregates(
     v.fvEbitdaLtm = mult(fvEb(a.ltm), a.alloc.ebitdaLtmUsd);
     v.fvEbitda26  = mult(fvEb(a.y26), a.alloc.ebitda26Usd);
     v.fvEbitda27  = mult(fvEb(a.y27), a.alloc.ebitda27Usd);
-    // Un fondo no tiene precio unitario, y su retorno no es el promedio ponderado de los
-    // retornos de sus posiciones (ignora flujos y rebalanceo). Misma decisión que en índices.
-    v.price = null;
-    for (const f of RET_FIELDS) v[f] = null;
-    return { fondo, count: a.count, missing: a.missing, v };
+    v.price = null; // la fila es la cartera, no la cuota: no se le pone precio
+    Object.assign(v, retV);
+    return { fondo, count: a.count, missing: a.missing, v, ...src };
   });
 }
 
 // Grupos de columnas de la tabla de índices: las mismas que la de empresas salvo
-// Recomendación (no agrega). "Precio" queda "—" (un índice no tiene precio único); los
-// retornos van ponderados por M.Cap. Se reusan las definiciones de columnas de buildGroups.
+// Recomendación (no agrega). Los retornos los tienen los índices y fondos con ticker
+// propio (lib/ssReturnTickers). Se reusan las definiciones de columnas de buildGroups.
 const IDX_GROUP_IDS = ["price", "ret", "size", "ebitdaRep", "utilRep", "ebitdaUsd", "fvEbitda", "utilUsd", "pu", "otros", "div", "roicG"];
 // Columnas de un grupo en la tabla agregada: TODAS (sin respetar el colapso), salvo Pol Div
 // (dentro de "div", no agrega) y el bloque de EBITDA, que va como crecimiento.
@@ -672,7 +689,7 @@ const PHONE_SUMMARY_PRICED: PhoneCol[] = [
 const PHONE_SUMMARY_UNPRICED: PhoneCol[] = [
   { id: "retMonth", label: "Mes" }, { id: "retYtd", label: "YTD" }, { id: "retYear", label: "Año" }, { id: "rec", label: "Rec." },
 ];
-// Índices y fondos: no tienen retornos ni recomendación, el resumen son los múltiplos.
+// Índices y fondos: no tienen recomendación; el resumen son los múltiplos.
 const PHONE_SUMMARY_IDX: PhoneCol[] = [
   { id: "mcap", label: "M.Cap" }, { id: "fvEbitda26", label: "FV/EB 26E" }, { id: "pu26", label: "P/U 26E" }, { id: "divYield", label: "Yld 26E" },
 ];
@@ -692,7 +709,7 @@ function phoneGroups(groups: Group[], view: string, priced: boolean): Group[] {
 /** Lo mismo para la tabla de índices: el grupo elegido si agrega, si no el resumen
  *  (sin precios, el crecimiento de EBITDA: es lo único que no depende del precio). */
 function phoneIdxGroups(idxGroups: Group[], view: string, priced: boolean): Group[] {
-  const g = idxGroups.find((x) => x.id === view && x.id !== "ret");
+  const g = idxGroups.find((x) => x.id === view);
   if (g) return [g];
   const growth = idxGroups.find((x) => x.id === "ebitdaUsd");
   return !priced && growth ? [growth] : [summaryGroup(idxGroups, PHONE_SUMMARY_IDX)];
@@ -833,13 +850,13 @@ export default function StockSelectionV1() {
     for (const g of allComputed) for (const e of g.units) m.set(e.key, e.u);
     return m;
   }, [allComputed]);
-  const indexAggregates = useMemo(() => computeIndexAggregates(membership, unitMap, data?.indexLevels), [membership, unitMap, data]);
+  const indexAggregates = useMemo(() => computeIndexAggregates(membership, unitMap, data?.indexLevels, data?.aggReturns), [membership, unitMap, data]);
   // Fondos: mismo unitMap que los índices, así que recalculan solos al cambiar el TC, el
   // trimestre o al traer precios. No hay un segundo fetch por cada cambio de la vista.
   const unitByTicker = useMemo(() => buildUnitByTicker(data?.companies ?? []), [data]);
   const fundAggregates = useMemo(
-    () => computeFundAggregates(carteras, unitMap, unitByTicker),
-    [carteras, unitMap, unitByTicker],
+    () => computeFundAggregates(carteras, unitMap, unitByTicker, data?.aggReturns),
+    [carteras, unitMap, unitByTicker, data],
   );
   const companyByName = useMemo(() => {
     const m = new Map<string, SsV1Company>();
@@ -1012,6 +1029,7 @@ export default function StockSelectionV1() {
       { k: "Mes · YTD · Año", v: "retorno total acumulado del período, tal como lo entrega Bloomberg." },
       { k: "L3Y a. · L5Y a.", f: "(actual / base)^(1/n) − 1", v: "retorno total ANUALIZADO (CAGR) a 3 y 5 años. Ojo: no es el retorno acumulado del período." },
       { k: "Por qué ya no se calculan con Yahoo", v: "la serie diaria de Yahoo para .SN inventa barras (volumen 0 y OHLC plano copiando el último cierre real: 24 de las últimas 120 en TODOS los papeles líquidos, con un bloque de 13 días hábiles seguidos) y omite sesiones (falta el 31-dic-2025, que es la base del YTD). Con esa serie, CAP daba Mes −15,7% contra −14,8% real y YTD −28,2% contra −29,0%, porque la fecha base caía sobre una barra inventada o faltante. El dato que falta no se puede reconstruir, así que se cambió la fuente." },
+      { k: "Índices", v: "cada índice usa su propio ticker, del mismo snapshot: IPSA = MXIPSAGC, IGPA = MXIGPAGC, IGPA LC = MXIGPLGC, IGPA MC = MXIGPMGC, IGPA SC = MXIGPSGC, FTSE = TNOR175C. IGPA MCSC no tiene ticker definido y va en blanco." },
       { k: "Filas en blanco", v: "una serie sin fila en el snapshot muestra “—”. Suele ser un ticker Bloomberg que no homologa: la respuesta del ingest devuelve en “orphans” los tickers cargados que no existen en empresas_industrias_v2." },
     ] },
     { title: "Tamaño / EV (USD mn)", items: [
@@ -1070,7 +1088,7 @@ export default function StockSelectionV1() {
       { k: "Cruce", v: "exclusivamente por ticker Bloomberg contra el ticker de cada serie. Un ticker que no cruza se avisa en el preview de la carga, antes de escribir; si igual queda alguno cargado que después deje de resolver, la fila del fondo lo muestra como “−N” al lado del nombre." },
       { k: "M.Cap y fundamentales", f: "Σ (valor de la unidad × ponderador)", v: "mismo motor que los índices: se suman los primitivos aditivos y los múltiplos salen de esas sumas, no del promedio de los múltiplos de cada posición." },
       { k: "FV/EBITDA", v: "excluye a las compañías que no reportan EBITDA en ESE horizonte, con un flag 0/1 independiente para LTM, 2026E y 2027E. El flag se aplica también al M.Cap y a la deuda neta del numerador: si el FV incluyera compañías cuyo EBITDA no está en el denominador, el múltiplo saldría inflado." },
-      { k: "Precio y retornos", v: "en blanco. Un fondo no tiene precio unitario, y ponderar los retornos de las posiciones no da el retorno del fondo (ignora flujos y rebalanceo), así que no se aproxima." },
+      { k: "Retornos", v: "los de la cuota del fondo en Bloomberg, del mismo snapshot que las acciones: Pionero = CFIMPIO CI, MRV = CFIMRVC CI (serie A). Los fondos sin ticker de cuota definido (Orange, FIMs) van en blanco. No se ponderan los retornos de las posiciones: eso ignora flujos y rebalanceo. El precio va siempre en blanco." },
     ] },
     { title: "Cobertura del universo y datos de mercado", wide: true, items: [
       { k: "Qué empresas aparecen", v: "las de Administración → Orden y secciones (más las que tienen valores cargados a mano en el trimestre), siempre que su nombre homologue en empresas_industrias_v2 y no estén ocultas. Si el nombre no homologa, la fila no aparece: la pestaña Filas muestra cuáles y por qué." },
@@ -1398,12 +1416,12 @@ export default function StockSelectionV1() {
         const ic = (g: Group) => (isPhone ? idxCols(g) : idxVisibleCols(g, expandedGroups));
         // Celdas de una fila agregada. Índices y fondos comparten markup: lo único que
         // cambia es el tinte y lo que va en la columna pegada de la izquierda.
-        const aggCells = (r: DisplayRow, band: string | undefined) =>
+        const aggCells = (r: DisplayRow, band: string | undefined, retTitle?: string) =>
           idxGroupDefs.map((g, gi) =>
             ic(g).map((col, i) => {
               const out = col.render(r);
               return (
-                <td key={col.id} style={{ padding: "5px 7px", textAlign: col.align ?? "right", fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", fontSize: 10.5, color: out.color ?? TEXT1, fontWeight: out.weight ?? 400, borderBottom: `1px solid ${IDX_HEAD}18`, borderLeft: i === 0 ? `1px solid ${IDX_HEAD}18` : "none", background: gi % 2 === 1 ? band : undefined, whiteSpace: "nowrap" }}>
+                <td key={col.id} title={g.id === "ret" ? retTitle : undefined} style={{ padding: "5px 7px", textAlign: col.align ?? "right", fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", fontSize: 10.5, color: out.color ?? TEXT1, fontWeight: out.weight ?? 400, borderBottom: `1px solid ${IDX_HEAD}18`, borderLeft: i === 0 ? `1px solid ${IDX_HEAD}18` : "none", background: gi % 2 === 1 ? band : undefined, whiteSpace: "nowrap" }}>
                   {out.text}
                 </td>
               );
@@ -1418,7 +1436,7 @@ export default function StockSelectionV1() {
                 {fundAggregates.length > 0 ? "Índices y fondos — sumaproducto" : "Índices — sumaproducto de sus miembros"}
               </h3>
               <span className="hide-phone" style={{ fontSize: 10.5, color: TEXT3 }}>
-                Cada índice = Σ (M.Cap y fundamentales × peso); los múltiplos salen de esas sumas. Precio = nivel real del índice (solo IPSA/IGPA). Los retornos van en blanco: el snapshot de Bloomberg es por ticker de acción, y ponderar los de los miembros no da el retorno del índice. {fundAggregates.length > 0 && "En los fondos el peso es la participación —acciones en cartera / acciones de la compañía— y el FV/EBITDA excluye a las que no reportan EBITDA en ese horizonte. "}{priced ? "" : "Traé precios para llenar."}
+                Cada índice = Σ (M.Cap y fundamentales × peso); los múltiplos salen de esas sumas. Precio = nivel real del índice (solo IPSA/IGPA). Los retornos son los del propio índice en Bloomberg, no un promedio de sus miembros. {fundAggregates.length > 0 && "En los fondos el retorno es el de su cuota en Bloomberg (Pionero y MRV), el peso es la participación —acciones en cartera / acciones de la compañía— y el FV/EBITDA excluye a las que no reportan EBITDA en ese horizonte. "}{priced ? "" : "Traé precios para llenar."}
               </span>
             </div>
             {/* fit-desktop: con muchos grupos abiertos la tabla se achica para entrar en el
@@ -1462,7 +1480,7 @@ export default function StockSelectionV1() {
                           <span style={{ fontSize: 11, fontWeight: 700, color: IDX_HEAD }}>{agg.index}</span>
                           <span style={{ fontSize: 9, color: TEXT3, marginLeft: 6, fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums" }}>{agg.count}</span>
                         </td>
-                        {aggCells(aggRow(agg.index, agg.v), "rgba(0,30,175,0.04)")}
+                        {aggCells(aggRow(agg.index, agg.v), "rgba(0,30,175,0.04)", aggRetTitle(agg))}
                       </tr>
                     );
                   })}
@@ -1502,7 +1520,7 @@ export default function StockSelectionV1() {
                             </span>
                           )}
                         </td>
-                        {aggCells(aggRow(agg.fondo, agg.v), "rgba(0,30,175,0.05)")}
+                        {aggCells(aggRow(agg.fondo, agg.v), "rgba(0,30,175,0.05)", aggRetTitle(agg))}
                       </tr>
                     );
                   })}

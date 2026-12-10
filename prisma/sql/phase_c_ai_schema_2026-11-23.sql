@@ -751,7 +751,7 @@ SELECT a.fund, a.report_date, a.security, a.row_type, (a.row_type = 'company') A
        (a.report_date = max(a.report_date) OVER (PARTITION BY a.fund)) AS is_latest
   FROM performance_attribution a;
 COMMENT ON VIEW ai.fund_performance_attribution IS 'Performance attribution (Brinson) de cada fondo de Moneda contra su benchmark: aporte de cada papel al retorno relativo, separado en efecto asignación y efecto selección. Un informe por fecha (fin de mes, esporádico: no todos los meses). El período de cada informe es ACUMULADO DEL AÑO a report_date (YTD); el de diciembre = año calendario completo. NO sumes entre fechas. Cada (fund, report_date) trae filas por papel (row_type = ''company'') + filas resumen (''Equity Long'', ''[Cash & Other]'', ''Total''): para totales usá la fila ''Total'', no sumes las de papeles junto con las resumen. Todo en DECIMAL (0.08 = 8%).';
-COMMENT ON COLUMN ai.fund_performance_attribution.fund IS 'Fondo, con el código del informe: ''PIONERO'' (Pionero), ''MRV'' (Moneda Renta Variable), ''ORANGE'' (Orange), ''MLE'' (Moneda Latin America Equities), ''MSC - Moneda Small Cap Latinoamérica'' (Moneda LatAm Small Cap), ''GLORY'' (Glory), ''MERCER'' (Mercer). Brasil (Patria) todavía sin datos.';
+COMMENT ON COLUMN ai.fund_performance_attribution.fund IS 'Fondo, con el código del informe: ''PIONERO'' (Pionero), ''MRV'' (Moneda Renta Variable), ''ORANGE'' (Orange), ''MLE'' (Moneda Latin America Equities), ''MSC - Moneda Small Cap Latinoamérica'' (Moneda LatAm Small Cap), ''GLORY'' (Glory), ''MERCER'' (Mercer). Los fondos de Brasil (Patria) están en brazil_fund_attribution.';
 COMMENT ON COLUMN ai.fund_performance_attribution.report_date IS 'Fecha de cierre del informe (fin de mes). El período cubierto es el acumulado del año a esta fecha.';
 COMMENT ON COLUMN ai.fund_performance_attribution.security IS 'Papel por NOMBRE corto del informe (''ALFA'', ''CENCOSUD''), NO es ticker Bloomberg: cruzar con securities.company_name/local_name con cuidado. En filas resumen repite row_type.';
 COMMENT ON COLUMN ai.fund_performance_attribution.row_type IS '''company'' = un papel; ''Equity Long'' = suma de las acciones; ''[Cash & Other]'' = caja y otros; ''Total'' = fondo completo vs benchmark.';
@@ -767,6 +767,26 @@ COMMENT ON COLUMN ai.fund_performance_attribution.select_effect IS 'Efecto selec
 COMMENT ON COLUMN ai.fund_performance_attribution.total_effect IS 'Efecto total = alloc_effect + select_effect: aporte del papel al retorno RELATIVO (alpha) del fondo vs benchmark, DECIMAL. En la fila ''Total'' = exceso de retorno del período.';
 COMMENT ON COLUMN ai.fund_performance_attribution.source_file IS 'Excel de origen del informe.';
 COMMENT ON COLUMN ai.fund_performance_attribution.is_latest IS 'true = es la foto más reciente de ese fondo (último informe cargado). Filtrá por esto para "el dato actual".';
+
+-- ── ai.brazil_fund_attribution ───────────────────────────────────────────────
+CREATE VIEW ai.brazil_fund_attribution AS
+SELECT b.fund, b.report_date, b.period, b.section, b.rank, b.label,
+       b.official_bps AS fund_pnl_bps, b.ibov_bps AS ibovespa_pnl_bps, b.diff_bps,
+       b.source_file,
+       (b.report_date = max(b.report_date) OVER (PARTITION BY b.fund)) AS is_latest
+  FROM bz_performance_attribution b;
+COMMENT ON VIEW ai.brazil_fund_attribution IS 'Performance attribution mensual de los fondos de Brasil (Patria Long Biased y Patria Long Only) contra el Ibovespa. Un informe por mes. Cada (fund, report_date, period) trae una tabla por sector (section = ''sector'' + una fila ''total'') y los rankings de los 10 mejores y 10 peores activos (''best'' / ''worst''). NO sumes secciones distintas ni la fila ''total'' con las de sector, ni mezcles period. Todo en PUNTOS BASE (100 = 1%).';
+COMMENT ON COLUMN ai.brazil_fund_attribution.fund IS 'Fondo: ''PATRIA LONG BIASED'' o ''PATRIA LONG ONLY''.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.report_date IS 'Fecha del informe (cierre de mes).';
+COMMENT ON COLUMN ai.brazil_fund_attribution.period IS '''MTD'' = sólo el mes del informe; ''YTD'' = acumulado del año a report_date.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.section IS '''sector'' = un sector; ''total'' = fondo completo vs Ibovespa; ''best'' / ''worst'' = 10 mejores / 10 peores activos del fondo.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.rank IS 'Orden de la fila en su tabla. En ''best'' / ''worst'', 1 = el mejor / el peor.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.label IS 'Sector en portugués (''Óleo & Gás'', ''Varejo'') o activo (''PETR4'', ''IBOV Options'') según section. El activo NO es ticker Bloomberg.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.fund_pnl_bps IS 'Contribución al P&L del fondo (P&L Oficial), bps. En ''total'' = retorno del fondo en el período.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.ibovespa_pnl_bps IS 'Contribución del sector al retorno del Ibovespa, bps. NULL en ''best'' / ''worst''.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.diff_bps IS 'fund_pnl_bps − ibovespa_pnl_bps, bps. En ''total'' = exceso de retorno vs Ibovespa. NULL en ''best'' / ''worst''.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.source_file IS 'Excel de origen.';
+COMMENT ON COLUMN ai.brazil_fund_attribution.is_latest IS 'true = es la foto más reciente de ese fondo (último informe cargado). Filtrá por esto para "el dato actual".';
 
 -- ── ai.fund_peer_returns ─────────────────────────────────────────────────────
 CREATE VIEW ai.fund_peer_returns AS

@@ -599,7 +599,7 @@ SELECT a.fund, a.report_date, a.security, a.row_type, (a.row_type = 'company') A
        (a.report_date = max(a.report_date) OVER (PARTITION BY a.fund)) AS is_latest
   FROM performance_attribution a`,
   {
-    fund: "Fondo, con el código del informe: 'PIONERO' (Pionero), 'MRV' (Moneda Renta Variable), 'ORANGE' (Orange), 'MLE' (Moneda Latin America Equities), 'MSC - Moneda Small Cap Latinoamérica' (Moneda LatAm Small Cap), 'GLORY' (Glory), 'MERCER' (Mercer). Brasil (Patria) todavía sin datos.",
+    fund: "Fondo, con el código del informe: 'PIONERO' (Pionero), 'MRV' (Moneda Renta Variable), 'ORANGE' (Orange), 'MLE' (Moneda Latin America Equities), 'MSC - Moneda Small Cap Latinoamérica' (Moneda LatAm Small Cap), 'GLORY' (Glory), 'MERCER' (Mercer). Los fondos de Brasil (Patria) están en brazil_fund_attribution.",
     report_date: "Fecha de cierre del informe (fin de mes). El período cubierto es el acumulado del año a esta fecha.",
     security: "Papel por NOMBRE corto del informe ('ALFA', 'CENCOSUD'), NO es ticker Bloomberg: cruzar con securities.company_name/local_name con cuidado. En filas resumen repite row_type.",
     row_type: "'company' = un papel; 'Equity Long' = suma de las acciones; '[Cash & Other]' = caja y otros; 'Total' = fondo completo vs benchmark.",
@@ -614,6 +614,28 @@ SELECT a.fund, a.report_date, a.security, a.row_type, (a.row_type = 'company') A
     select_effect: "Efecto selección, DECIMAL.",
     total_effect: "Efecto total = alloc_effect + select_effect: aporte del papel al retorno RELATIVO (alpha) del fondo vs benchmark, DECIMAL. En la fila 'Total' = exceso de retorno del período.",
     source_file: "Excel de origen del informe.",
+    is_latest: LATEST("de ese fondo (último informe cargado)"),
+  });
+
+V("brazil_fund_attribution",
+  "Performance attribution mensual de los fondos de Brasil (Patria Long Biased y Patria Long Only) contra el Ibovespa. Un informe por mes. Cada (fund, report_date, period) trae una tabla por sector (section = 'sector' + una fila 'total') y los rankings de los 10 mejores y 10 peores activos ('best' / 'worst'). NO sumes secciones distintas ni la fila 'total' con las de sector, ni mezcles period. Todo en PUNTOS BASE (100 = 1%).",
+  `
+SELECT b.fund, b.report_date, b.period, b.section, b.rank, b.label,
+       b.official_bps AS fund_pnl_bps, b.ibov_bps AS ibovespa_pnl_bps, b.diff_bps,
+       b.source_file,
+       (b.report_date = max(b.report_date) OVER (PARTITION BY b.fund)) AS is_latest
+  FROM bz_performance_attribution b`,
+  {
+    fund: "Fondo: 'PATRIA LONG BIASED' o 'PATRIA LONG ONLY'.",
+    report_date: "Fecha del informe (cierre de mes).",
+    period: "'MTD' = sólo el mes del informe; 'YTD' = acumulado del año a report_date.",
+    section: "'sector' = un sector; 'total' = fondo completo vs Ibovespa; 'best' / 'worst' = 10 mejores / 10 peores activos del fondo.",
+    rank: "Orden de la fila en su tabla. En 'best' / 'worst', 1 = el mejor / el peor.",
+    label: "Sector en portugués ('Óleo & Gás', 'Varejo') o activo ('PETR4', 'IBOV Options') según section. El activo NO es ticker Bloomberg.",
+    fund_pnl_bps: "Contribución al P&L del fondo (P&L Oficial), bps. En 'total' = retorno del fondo en el período.",
+    ibovespa_pnl_bps: "Contribución del sector al retorno del Ibovespa, bps. NULL en 'best' / 'worst'.",
+    diff_bps: "fund_pnl_bps − ibovespa_pnl_bps, bps. En 'total' = exceso de retorno vs Ibovespa. NULL en 'best' / 'worst'.",
+    source_file: "Excel de origen.",
     is_latest: LATEST("de ese fondo (último informe cargado)"),
   });
 

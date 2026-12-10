@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { deleteFromR2 } from "@/lib/r2";
 import { requireAuth, getSessionUser } from "@/lib/auth";
+import { archivedCommentNotes } from "@/lib/fichaCommentArchive";
 import { isValidMonth, isValidQuarter, periodLabel, quarterOfMonth } from "@/lib/quarters";
 
 export const dynamic = "force-dynamic";
@@ -93,10 +94,18 @@ export async function GET(request: Request) {
   }
 }
 
+// Lo que hace falta de la ficha anterior: su PDF (para borrarlo) y su comentario (para archivarlo).
+const PREVIOUS = {
+  id: true, fileKey: true, fiscalYear: true, quarter: true, month: true,
+  title: true, description: true, uploadedBy: true, createdAt: true,
+  tickers: { select: { ticker: true } },
+} as const;
+
 // ── POST: registrar una ficha ya subida a R2 ──────────────────────────────────
 // Una ficha viva por ticker: si la empresa ya tenía una, se borra su fila y su PDF
 // antes de crear la nueva. Es el comportamiento pedido (mantener espacio), y el
-// índice único de `ticker` lo respalda a nivel de base.
+// índice único de `ticker` lo respalda a nivel de base. El comentario de la anterior NO se
+// pierde: pasa a Company Meetings como nota "Earnings" (lib/fichaCommentArchive).
 //
 // Cualquier usuario con sesión, no sólo admin: decisión explícita del equipo, aun
 // sabiendo que el reemplazo destruye la ficha anterior. Por eso `uploaded_by` deja
@@ -145,29 +154,41 @@ export async function POST(request: Request) {
 
     const user = await getSessionUser();
 
+    // Resubir el mismo período con el mismo comentario (p.ej. para corregir el PDF) no
+    // archiva nada: el texto sigue vivo en la ficha nueva.
+    const isSameComment = (p: { fiscalYear: number; quarter: number; month: number | null; description: string | null }) =>
+      p.fiscalYear === fiscalYear && p.quarter === quarter && p.month === month
+      && p.description?.trim() === body.description?.trim();
+
     // Multi: va aparte y se identifica por el TÍTULO, no por las empresas. Subir otra
     // "Preliminar bancos" (sin importar mayúsculas) reemplaza a la anterior, aunque
     // cambien las empresas o el período: es el mismo informe, versión nueva.
     if (tickers.length > 1) {
       const previous = await prisma.ficha.findMany({
         where:  { ticker: null, title: { equals: body.title.trim(), mode: "insensitive" } },
-        select: { id: true, fileKey: true, fiscalYear: true, quarter: true, month: true },
+        select: PREVIOUS,
         orderBy: { createdAt: "desc" },
       });
-      if (previous.length) await prisma.ficha.deleteMany({ where: { id: { in: previous.map((p) => p.id) } } });
+      const notes = previous.filter((p) => !isSameComment(p))
+        .flatMap((p) => archivedCommentNotes({ ...p, tickers: p.tickers.map((t) => t.ticker) }));
 
-      const ficha = await prisma.ficha.create({
-        data: {
-          ticker: null, fiscalYear, quarter: quarter as number, month,
-          title:       body.title.trim(),
-          description: body.description?.trim() || null,
-          fileUrl:     body.file_url.trim(),
-          fileKey:     body.file_key?.trim() || null,
-          uploadedBy:  user?.email ?? null,
-          tickers:     { create: tickers.map((ticker) => ({ ticker })) },
-        },
-        include: WITH_EMPRESA,
-      });
+      // Todo o nada: si falla la creación, ni se borra la anterior ni se archiva su comentario.
+      const [, , ficha] = await prisma.$transaction([
+        prisma.emailResearch.createMany({ data: notes }),
+        prisma.ficha.deleteMany({ where: { id: { in: previous.map((p) => p.id) } } }),
+        prisma.ficha.create({
+          data: {
+            ticker: null, fiscalYear, quarter: quarter as number, month,
+            title:       body.title.trim(),
+            description: body.description?.trim() || null,
+            fileUrl:     body.file_url.trim(),
+            fileKey:     body.file_key?.trim() || null,
+            uploadedBy:  user?.email ?? null,
+            tickers:     { create: tickers.map((ticker) => ({ ticker })) },
+          },
+          include: WITH_EMPRESA,
+        }),
+      ]);
       // R2 al final, igual que en las individuales: si falla, la nueva ya quedó guardada.
       for (const p of previous) await deleteFromR2(p.fileKey);
 
@@ -184,21 +205,26 @@ export async function POST(request: Request) {
     // Reemplazo: sacamos la anterior (si la hay) y nos guardamos su key para R2.
     const previous = await prisma.ficha.findUnique({
       where:  { ticker },
-      select: { id: true, fileKey: true, fiscalYear: true, quarter: true, month: true },
+      select: PREVIOUS,
     });
-    if (previous) await prisma.ficha.delete({ where: { id: previous.id } });
+    const notes = previous && !isSameComment(previous) ? archivedCommentNotes({ ...previous, tickers: [ticker] }) : [];
 
-    const ficha = await prisma.ficha.create({
-      data: {
-        ticker, fiscalYear, quarter: quarter as number, month,
-        title:       body.title.trim(),
-        description: body.description?.trim() || null,
-        fileUrl:     body.file_url.trim(),
-        fileKey:     body.file_key?.trim() || null,
-        uploadedBy:  user?.email ?? null,
-      },
-      include: WITH_EMPRESA,
-    });
+    // Todo o nada, igual que en las multi.
+    const [, , ficha] = await prisma.$transaction([
+      prisma.emailResearch.createMany({ data: notes }),
+      prisma.ficha.deleteMany({ where: { id: { in: previous ? [previous.id] : [] } } }),
+      prisma.ficha.create({
+        data: {
+          ticker, fiscalYear, quarter: quarter as number, month,
+          title:       body.title.trim(),
+          description: body.description?.trim() || null,
+          fileUrl:     body.file_url.trim(),
+          fileKey:     body.file_key?.trim() || null,
+          uploadedBy:  user?.email ?? null,
+        },
+        include: WITH_EMPRESA,
+      }),
+    ]);
 
     // Después de crear la nueva: si R2 falla, la ficha vigente ya quedó bien guardada.
     if (previous) await deleteFromR2(previous.fileKey);

@@ -749,6 +749,7 @@ export default function CreatePresentationModal({ defaultCategory, defaultRegion
                           al guardar se borra y su PDF se elimina del almacenamiento.
                         </>
                       )}
+                      {replacing.description?.trim() && <>{" "}Su comentario queda guardado en <strong>Company Meetings</strong>.</>}
                       {replacing.multi && (
                         <>
                           {" "}Las multi se reemplazan por título: si es un informe distinto, cambiale el nombre.

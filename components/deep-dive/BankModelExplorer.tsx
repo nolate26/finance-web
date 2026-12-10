@@ -627,6 +627,7 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
     return {
       currentYear: asOf.getFullYear(),
       asOf,
+      closedYears: true,   // bancos: años calendario completos, sin fracciones de año
       years,
       terminalFor: (g, lastFlow) => lastNi !== null && lastRoe !== null && lastRoe > 0 ? lastNi * (1 - g / lastRoe) : lastFlow,
       terminalSource: lastRoe !== null && lastRoe > 0
@@ -937,7 +938,7 @@ export default function BankModelExplorer({ ticker, consensusEstimates = [] }: B
       const rates   = steps.map(k => dcfInputs.rate + k * dcfInputs.rateStep).filter(r => r > 0);
       const growths = steps.map(k => dcfInputs.growth + k * dcfInputs.growthStep);
       XLSX.utils.book_append_sheet(wb, buildDcfSheet({
-        title, ccyLabel, mode: "ddm", asOf: dcfResult.asOf,
+        title, ccyLabel, mode: "ddm", asOf: dcfResult.asOf, closedYears: true,
         rate: dcfInputs.rate, growth: dcfInputs.growth, includeCurrent: dcfResult.stubYear !== null,
         terminalOverride:  dcfInputs.terminalFlow,
         terminalSuggested: dcfCtx.terminalFor(dcfInputs.growth, dcfResult.flows.at(-1)?.fullFlow ?? 0),

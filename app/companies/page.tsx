@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, Suspense } from "react";
+import { useEffect, useState, useCallback, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { PanelLeft } from "lucide-react";
 import CompanySidebar from "@/components/deep-dive/CompanySidebar";
@@ -207,6 +207,7 @@ function CompaniesPageContent() {
   const [listLoading, setListLoading] = useState(true);
 
   const [selectedItem, setSelectedItem] = useState<CompanyListItem | null>(null);
+  const selectedTickerRef = useRef<string | null>(null);   // siempre al día, también antes del re-render
   const [deepDive, setDeepDive] = useState<DeepDivePayload | null>(null);
   const [diveLoading, setDiveLoading] = useState(false);
   const [diveError, setDiveError] = useState<string | null>(null);
@@ -263,6 +264,7 @@ function CompaniesPageContent() {
   // Fetch deep dive when ticker changes
   const handleSelect = useCallback((item: CompanyListItem) => {
     setSelectedItem(item);
+    selectedTickerRef.current = item.ticker;
     setDiveLoading(true);
     setDiveError(null);
     setDeepDive(null);
@@ -279,6 +281,25 @@ function CompaniesPageContent() {
       .catch((e) => setDiveError(String(e)))
       .finally(() => setDiveLoading(false));
   }, []);
+
+  // Elegir en el panel deja la empresa en la URL. Sin esto, buscar con la lupa del navbar la
+  // misma empresa que ya figuraba en ?ticker= no cambiaría la URL y no pasaría nada.
+  const selectFromSidebar = useCallback((item: CompanyListItem) => {
+    handleSelect(item);
+    setTickerNotFound(null);
+    window.history.replaceState(null, "", `/companies?ticker=${encodeURIComponent(item.ticker)}`);
+  }, [handleSelect]);
+
+  // La lupa del navbar navega a /companies?ticker=…: si ya estamos acá, la página no se
+  // vuelve a montar y hay que reaccionar al cambio de parámetro.
+  const urlTicker = searchParams.get("ticker")?.toUpperCase() ?? null;
+  useEffect(() => {
+    if (!urlTicker || urlTicker === selectedTickerRef.current?.toUpperCase()) return;
+    const item = [...companies, ...universe].find((c) => c.ticker.toUpperCase() === urlTicker);
+    if (!item) return;   // lista sin cargar, o ticker inexistente (lo avisa la carga inicial)
+    handleSelect(item);
+    setTickerNotFound(null);
+  }, [urlTicker, companies, universe, handleSelect]);
 
   // Derived values for analyst donut + header
   // Price and date come from priceRange52w — it holds the real market snapshot date
@@ -314,7 +335,7 @@ function CompaniesPageContent() {
               companies={companies}
               universe={universe}
               selectedTicker={selectedItem?.ticker ?? null}
-              onSelect={handleSelect}
+              onSelect={selectFromSidebar}
               loading={listLoading}
             />
           </div>
@@ -333,7 +354,7 @@ function CompaniesPageContent() {
                 companies={companies}
                 universe={universe}
                 selectedTicker={selectedItem?.ticker ?? null}
-                onSelect={(item) => { handleSelect(item); setPickerOpen(false); }}
+                onSelect={(item) => { selectFromSidebar(item); setPickerOpen(false); }}
                 loading={listLoading}
               />
             </div>
