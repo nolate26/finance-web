@@ -200,13 +200,13 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
         padding: "8px 14px", background: C.HDR, color: PATRIA.white,
       }}>
         <span style={{ fontFamily: FONT_PRIMARY, fontWeight: 700, fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase" }}>
-          TIR automática (XIRR) · Flujos totales al accionista · {mode === "pe" ? "salida por P/E" : "salida por P/BV teórico"}
+          IRR (XIRR) · Total shareholder cash flows · {mode === "pe" ? "exit at P/E" : "exit at theoretical P/BV"}
         </span>
         <button type="button" onClick={onReset} style={{
           background: "rgba(255,255,255,0.12)", border: "1px solid rgba(255,255,255,0.3)", color: PATRIA.white,
           borderRadius: 5, padding: "3px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer",
         }}>
-          Restablecer supuestos
+          Reset assumptions
         </button>
       </div>
 
@@ -214,37 +214,37 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
         {/* ── Supuestos + resultado ── */}
         <div className="g-stack-md" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", gap: 16, alignItems: "start" }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 14 }}>
-            <Field label="Horizonte" hint={`Hasta ${maxH} año${maxH === 1 ? "" : "s"} proyectado${maxH === 1 ? "" : "s"} en el modelo`}>
+            <Field label="Horizon" hint={`Up to ${maxH} projected year${maxH === 1 ? "" : "s"} in the model`}>
               <select
                 value={horizon}
                 onChange={e => onChange({ horizon: Number(e.target.value) })}
                 style={{ width: 130, padding: "5px 8px", borderRadius: 5, border: `1px solid ${C.BDR}`, fontSize: 13, fontWeight: 700, color: C.TXT, ...MONO }}
               >
-                {horizons.map(h => <option key={h} value={h}>{h} año{h === 1 ? "" : "s"} ({years[h - 1].year})</option>)}
+                {horizons.map(h => <option key={h} value={h}>{h} year{h === 1 ? "" : "s"} ({years[h - 1].year})</option>)}
               </select>
             </Field>
 
             {mode === "pe" ? (
-              <Field label="P/E de salida" hint={
+              <Field label="Exit P/E" hint={
                 Math.abs(inputs.exitPe - defaults.exitPe) > 1e-9
-                  ? <>Sugerido {fmtX(defaults.exitPe)} · <LinkBtn onClick={() => onChange({ exitPe: defaults.exitPe })}>usar</LinkBtn></>
-                  : <>Sugerido: {defaults.exitPeSource}</>
+                  ? <>Suggested {fmtX(defaults.exitPe)} · <LinkBtn onClick={() => onChange({ exitPe: defaults.exitPe })}>use</LinkBtn></>
+                  : <>Suggested: {defaults.exitPeSource}</>
               }>
                 <NumInput value={inputs.exitPe} onCommit={v => onChange({ exitPe: v })} suffix="x" decimals={1} min={0.1} />
               </Field>
             ) : (
               <>
-                <Field label="ROE sostenible" hint={
+                <Field label="Sustainable ROE" hint={
                   Math.abs(inputs.sustRoe - defaults.sustRoe) > 1e-9
-                    ? <>Sugerido {fmtPct(defaults.sustRoe)} · <LinkBtn onClick={() => onChange({ sustRoe: defaults.sustRoe })}>usar</LinkBtn></>
-                    : <>Sugerido: {defaults.roeSource}</>
+                    ? <>Suggested {fmtPct(defaults.sustRoe)} · <LinkBtn onClick={() => onChange({ sustRoe: defaults.sustRoe })}>use</LinkBtn></>
+                    : <>Suggested: {defaults.roeSource}</>
                 }>
                   <NumInput value={inputs.sustRoe * 100} onCommit={v => onChange({ sustRoe: v / 100 })} suffix="%" decimals={1} step={0.5} />
                 </Field>
-                <Field label="Crecimiento largo plazo (g)" hint="Nominal, en la moneda del modelo">
+                <Field label="Long-term growth (g)" hint="Nominal, in the model's currency">
                   <NumInput value={inputs.growth * 100} onCommit={v => onChange({ growth: v / 100 })} suffix="%" decimals={1} step={0.5} />
                 </Field>
-                <Field label="P/BV teórico de salida" hint="(ROE − g) / (Ke − g)">
+                <Field label="Theoretical exit P/BV" hint="(ROE − g) / (Ke − g)">
                   <span style={{ fontSize: 15, fontWeight: 800, color: multiple !== null ? C.TXT : C.NEG, padding: "4px 0", ...MONO }}>
                     {multiple !== null ? fmtX(multiple) : "Ke ≤ g"}
                   </span>
@@ -252,33 +252,33 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
               </>
             )}
 
-            <Field label="Precio de entrada" hint={
+            <Field label="Entry price" hint={
               defaults.entryPrice !== null && inputs.entryPrice !== defaults.entryPrice
-                ? <>{defaults.entryLabel} {fmtInt(defaults.entryPrice)} · <LinkBtn onClick={() => onChange({ entryPrice: defaults.entryPrice })}>usar</LinkBtn></>
+                ? <>{defaults.entryLabel} {fmtInt(defaults.entryPrice)} · <LinkBtn onClick={() => onChange({ entryPrice: defaults.entryPrice })}>use</LinkBtn></>
                 : <>{defaults.entryLabel} (LCCY)</>
             }>
               <NumInput value={inputs.entryPrice} onCommit={v => onChange({ entryPrice: v })} decimals={0} step={1} min={0.0001} width={100} />
             </Field>
 
-            <Field label="Costo de capital (Ke)" hint={mode === "pe" ? "Referencia para colorear la TIR" : "Tasa del P/BV teórico y referencia de la TIR"}>
+            <Field label="Cost of equity (Ke)" hint={mode === "pe" ? "Hurdle used to color the IRR" : "Rate of the theoretical P/BV and IRR hurdle"}>
               <NumInput value={inputs.ke * 100} onCommit={v => onChange({ ke: v / 100 })} suffix="%" decimals={1} step={0.5} />
             </Field>
 
             {mode === "pe" ? (
-              <Field label="Paso sensibilidad P/E" hint="Filas: base ± 1 y 2 pasos">
+              <Field label="P/E sensitivity step" hint="Rows: base ± 1 and 2 steps">
                 <NumInput value={inputs.peStep} onCommit={v => onChange({ peStep: v })} suffix="x" decimals={1} step={0.5} min={0.1} />
               </Field>
             ) : (
-              <Field label="Paso sensibilidad ROE" hint="Filas: base ± 1 y 2 pasos">
+              <Field label="ROE sensitivity step" hint="Rows: base ± 1 and 2 steps">
                 <NumInput value={inputs.roeStep * 100} onCommit={v => onChange({ roeStep: v / 100 })} suffix="pp" decimals={1} step={0.5} min={0.1} />
               </Field>
             )}
 
-            <Field label="Flujos al accionista">
+            <Field label="Shareholder flows">
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: C.TXT, padding: "5px 0" }}>
                 <input type="checkbox" checked={inputs.includeBuybacks}
                   onChange={e => onChange({ includeBuybacks: e.target.checked })} />
-                Incluir recompras
+                Include buybacks
               </span>
             </Field>
           </div>
@@ -289,7 +289,7 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
             border: `1px solid ${C.BDR}`, display: "flex", flexDirection: "column", gap: 6,
           }}>
             <span style={{ fontSize: 11.5, fontWeight: 700, color: C.TXT2, letterSpacing: "0.04em", textTransform: "uppercase" }}>
-              TIR implícita · {horizon}A
+              Implied IRR · {horizon}Y
             </span>
             <span style={{ fontSize: 30, fontWeight: 800, color: tone.color, lineHeight: 1.1, ...MONO }}>
               {fmtPct(result.irr)}
@@ -311,27 +311,27 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
                 <thead>
                   {/* Días desde hoy: lo que usa el descuento (días / 365). */}
                   <tr>
-                    <th style={{ ...th, background: C.SUB, fontSize: 11, textAlign: "left", fontWeight: 600 }}>Días desde hoy</th>
+                    <th style={{ ...th, background: C.SUB, fontSize: 11, textAlign: "left", fontWeight: 600 }}>Days from today</th>
                     {result.flows.map(f => (
                       <th key={f.t} style={{ ...th, background: C.SUB, fontSize: 11, fontWeight: 600 }}>
-                        {f.days} d <span style={{ opacity: 0.75 }}>· {(f.days / 365).toFixed(2)}a</span>
+                        {f.days} d <span style={{ opacity: 0.75 }}>· {(f.days / 365).toFixed(2)}y</span>
                       </th>
                     ))}
                   </tr>
                   <tr>
                     <th style={{ ...th, textAlign: "left", fontFamily: FONT_PRIMARY, letterSpacing: "0.06em" }}>
-                      FLUJOS{ccyLabel}
+                      CASH FLOWS{ccyLabel}
                     </th>
                     {result.flows.map(f => (
                       <th key={f.t} style={{ ...th, color: f.t === 0 ? PATRIA.white : "#FFBB8D" }}>
-                        {f.t === 0 ? `Hoy ${fmtDmy(f.date)}` : `${f.year}E`}
+                        {f.t === 0 ? `Today ${fmtDmy(f.date)}` : `${f.year}E`}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td style={tdLbl}>Entrada (Market Cap a precio de entrada)</td>
+                    <td style={tdLbl}>Entry (market cap at entry price)</td>
                     {result.flows.map(f => (
                       <td key={f.t} style={td}>
                         {f.t === 0 && result.entry !== null
@@ -367,7 +367,7 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
                   </tr>
                   <tr>
                     <td style={{ ...tdLbl, fontWeight: 400, color: C.TXT }}>
-                      Valor de salida ({baseLabel} × {multiple !== null ? `${multLabel} ${fmtX(multiple)}` : multLabel})
+                      Exit value ({baseLabel} × {multiple !== null ? `${multLabel} ${fmtX(multiple)}` : multLabel})
                     </td>
                     {result.flows.map(f => (
                       <td key={f.t} style={{ ...td, background: f.t ? C.EST : undefined, fontWeight: 400 }}>
@@ -376,7 +376,7 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
                     ))}
                   </tr>
                   <tr>
-                    <td style={{ ...tdLbl, color: C.TXT, background: C.SOFT }}>Flujo total</td>
+                    <td style={{ ...tdLbl, color: C.TXT, background: C.SOFT }}>Total flow</td>
                     {result.flows.map(f => (
                       <td key={f.t} style={{ ...td, background: C.SOFT, fontWeight: 800, color: f.total < 0 ? C.NEG : C.TXT }}>
                         {fmtInt(f.total)}
@@ -386,8 +386,8 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
                 </tbody>
               </table>
               <p style={{ margin: "6px 0 0", fontSize: 11, color: C.TXT2 }}>
-                Las celdas son editables; vaciar una vuelve al valor del modelo.
-                {editedCount > 0 && <> · <b style={{ color: C.SUB }}>{editedCount} celda{editedCount === 1 ? "" : "s"} editada{editedCount === 1 ? "" : "s"}</b></>}
+                Cells are editable; clear one to go back to the model value.
+                {editedCount > 0 && <> · <b style={{ color: C.SUB }}>{editedCount} edited cell{editedCount === 1 ? "" : "s"}</b></>}
               </p>
             </div>
           )}
@@ -398,10 +398,10 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
               <thead>
                 <tr>
                   <th style={{ ...th, textAlign: "left", fontFamily: FONT_PRIMARY, letterSpacing: "0.06em" }}>
-                    {mode === "pe" ? "P/E SALIDA" : "ROE SOSTENIBLE"}
+                    {mode === "pe" ? "EXIT P/E" : "SUSTAINABLE ROE"}
                   </th>
                   {mode === "pbv" && <th style={th}>P/BV</th>}
-                  <th style={th}>TIR {horizon}A ({years[horizon - 1].year}E)</th>
+                  <th style={th}>IRR {horizon}Y ({years[horizon - 1].year}E)</th>
                 </tr>
               </thead>
               <tbody>
@@ -433,13 +433,13 @@ export default function ModelIrrPanel({ mode, baseLabel, inputs, defaults, onCha
         </div>
 
         <p style={{ margin: 0, fontSize: 11.5, color: C.TXT2, lineHeight: 1.5 }}>
-          XIRR: cada flujo se descuenta por (días desde hoy / 365), con los flujos de cada año al 31-dic.
-          Hoy se paga el market cap al precio de entrada; cada año se cobran dividendos
-          {inputs.includeBuybacks ? " + recompras" : ""} y, en el último, además {mode === "pe"
-            ? "Net Income × P/E de salida"
-            : "Controlling Equity × P/BV teórico, con P/BV = (ROE sostenible − g) / (Ke − g): un banco que gana su costo de capital (ROE = Ke) sale a 1x libro"}.
-          Se calcula sobre agregados (market cap efectivo, dividendos y {baseLabel} en la escala del modelo),
-          que con acciones constantes da la misma TIR que por acción. Azul = TIR ≥ Ke; rosado = TIR &lt; Ke.
+          XIRR: each flow is discounted by (days from today / 365), with each year's flows on 31-Dec.
+          Today you pay the market cap at the entry price; each year you collect dividends
+          {inputs.includeBuybacks ? " + buybacks" : ""} and, in the last year, also {mode === "pe"
+            ? "Net Income × exit P/E"
+            : "Controlling Equity × theoretical P/BV, with P/BV = (sustainable ROE − g) / (Ke − g): a bank earning its cost of equity (ROE = Ke) exits at 1x book"}.
+          Computed on aggregates (effective market cap, dividends and {baseLabel} in the model&apos;s scale),
+          which with constant shares gives the same IRR as per share. Blue = IRR ≥ Ke; pink = IRR &lt; Ke.
         </p>
       </div>
     </div>

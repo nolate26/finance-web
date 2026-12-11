@@ -125,10 +125,10 @@ export function computeModelIrr(projected: IrrYearInput[], p: IrrParams): IrrRes
   const years = irrYears(projected);
   const empty = (issue: string): IrrResult => ({ irr: null, flows: [], baseMcap: null, entry: null, exitBase: null, issue });
 
-  if (years.length === 0) return empty("El modelo no tiene años proyectados con la base de salida.");
+  if (years.length === 0) return empty("The model has no projected years with the exit base.");
   const mcap = years[0].effMarketCap;
-  if (!mcap || mcap <= 0) return empty("Sin market cap para el año de entrada.");
-  if (!(p.exitMultiple > 0)) return empty("El múltiplo de salida debe ser mayor que 0.");
+  if (!mcap || mcap <= 0) return empty("No market cap for the entry year.");
+  if (!(p.exitMultiple > 0)) return empty("The exit multiple must be greater than 0.");
 
   const n     = Math.max(1, Math.min(Math.round(p.horizon), years.length));
   const today = utcDay(p.asOf);
@@ -159,7 +159,7 @@ export function computeModelIrr(projected: IrrYearInput[], p: IrrParams): IrrRes
   return {
     irr: value, flows, baseMcap: mcap, entry, exitBase,
     issue: exitBase !== null && exitBase <= 0
-      ? "La base de salida del último año es ≤ 0: el valor de salida no es representativo."
-      : value === null ? "La serie de flujos no tiene TIR." : null,
+      ? "The last year's exit base is ≤ 0: the exit value is not meaningful."
+      : value === null ? "The cash-flow series has no IRR." : null,
   };
 }

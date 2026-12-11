@@ -8,7 +8,7 @@ import { usePhone } from "@/lib/useBreakpoint";
 import { PATRIA, FONT_PRIMARY, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
 import type { Region } from "@/lib/region";
 import type {
-  LastFichaCompany, LastFichaComment, LastFichaFmt, LastFichaPayload, LastFichaRow,
+  LastFichaCompany, LastFichaComment, LastFichaFmt, LastFichaKind, LastFichaPayload, LastFichaRow,
 } from "@/app/api/chile/last-ficha/route";
 
 // Chile → Last Ficha. La ficha de una compañía con el formato de la hoja "Send Ficha":
@@ -146,9 +146,13 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
       .catch(() => setDocs([]));
   }, [data?.ticker]);
 
-  const load = useCallback((t: string, bk: string | null, loc: boolean) => {
+  // Empresa o banco: lo dice la lista (cada uno tiene su tabla y su plantilla).
+  const kind: LastFichaKind = companies?.find((c) => c.ticker === ticker)?.kind ?? "company";
+
+  const load = useCallback((t: string, bk: string | null, loc: boolean, k: LastFichaKind) => {
     setLoading(true); setError(null);
     const p = new URLSearchParams({ ticker: t });
+    if (k === "bank") p.set("kind", "bank");
     if (bk) { const [fy, q] = bk.split("-"); p.set("fy", fy); p.set("q", q); }
     if (loc) p.set("ccy", "local");
     fetch(`/api/chile/last-ficha?${p}`)
@@ -162,7 +166,7 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
       .finally(() => setLoading(false));
   }, []);
 
-  useEffect(() => { if (ticker) load(ticker, baseKey, local); }, [ticker, baseKey, local, load]);
+  useEffect(() => { if (ticker && companies) load(ticker, baseKey, local, kind); }, [ticker, baseKey, local, kind, companies, load]);
 
   const chooseTicker = (t: string) => {
     setBaseKey(null); setTicker(t);
@@ -410,6 +414,7 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
           <div style={{ minWidth: 0 }}>
             <h2 style={{ fontSize: 22, fontWeight: 700, color: TEXT1, letterSpacing: "-0.02em", margin: 0, fontFamily: FONT_PRIMARY }}>
               {data?.name ?? data?.ticker ?? "Last Ficha"}
+              {data?.kind === "bank" && <span style={bankTag}>Bank</span>}
             </h2>
             {data && (
               <div style={{ fontSize: 11.5, color: TEXT2, marginTop: 3, fontFamily: FONT_SECONDARY }}>
@@ -459,7 +464,7 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
             </div>
           )}
           {ticker && (
-            <button onClick={() => load(ticker, baseKey, local)} disabled={loading} title="Volver a leer la ficha" style={iconBtn}>
+            <button onClick={() => load(ticker, baseKey, local, kind)} disabled={loading} title="Volver a leer la ficha" style={iconBtn}>
               <RefreshCw size={13} style={loading ? { animation: "spin 0.8s linear infinite" } : undefined} />
             </button>
           )}
@@ -534,7 +539,9 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
         <div style={{ fontSize: 10.5, color: TEXT3, marginTop: 8, lineHeight: 1.5 }}>
           YoY = {data.yoyLabel} · QoQ = {data.qoqLabel}. Montos: variación porcentual; ratios y múltiplos: diferencia (pp / x). “NM” = base cero o cambio de signo.
           {data.ltmLabel ? ` LTM a ${data.ltmLabel}.` : ""}{data.ytd ? ` Acumulados: ${data.ytd.prev} y ${data.ytd.cur}.` : ""}
-          {data.converted ? ` Montos en USD = ${data.reportedCurrency} ÷ ${data.fx?.toLocaleString("en-US")}; ratios y KPIs como vienen en la hoja.` : ""} Márgenes, Net Debt / EBITDA, Net Debt / Equity, ROE y ROIC se calculan a partir de las líneas de la ficha.
+          {data.converted ? ` Montos en USD = ${data.reportedCurrency} ÷ ${data.fx?.toLocaleString("en-US")}; ratios y KPIs como vienen en la hoja.` : ""}{data.kind === "bank"
+            ? " NIM, Cost of Risk, NPL, cobertura, ROAE y ROAA se calculan a partir de las líneas de la ficha (flujos de 12 meses sobre saldos promedio); el payout usa la utilidad del año anterior."
+            : " Márgenes, Net Debt / EBITDA, Net Debt / Equity, ROE y ROIC se calculan a partir de las líneas de la ficha."}
           Los comentarios y las marcas son del trimestre {data.base.label}: al elegir otro trimestre se ven los suyos.
           {company?.lastLabel && company.lastLabel !== data.base.label ? ` La ficha llega hasta ${company.lastLabel}.` : ""}
         </div>
@@ -685,7 +692,10 @@ function CompanyPicker({ companies, value, onChange }: {
           {matches.map((c, i) => (
             <button key={c.ticker} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(c.ticker)} onMouseEnter={() => setHi(i)}
               style={{ display: "flex", alignItems: "baseline", gap: 8, width: "100%", textAlign: "left", padding: "7px 12px", border: "none", cursor: "pointer", background: i === hi ? SURFACE : "#fff", borderLeft: `3px solid ${c.ticker === value ? PATRIA.kingBlue : "transparent"}` }}>
-              <span style={{ flex: 1, fontSize: 12, fontWeight: 700, color: TEXT1 }}>{c.name ?? c.ticker}</span>
+              <span style={{ flex: 1, fontSize: 12, fontWeight: 700, color: TEXT1 }}>
+                {c.name ?? c.ticker}
+                {c.kind === "bank" && <span style={{ ...bankTag, fontSize: 9, marginLeft: 6 }}>Bank</span>}
+              </span>
               <span style={{ fontSize: 10, color: TEXT3, fontFamily: FONT_SECONDARY, whiteSpace: "nowrap" }}>{c.ticker}{c.lastLabel ? ` · ${c.lastLabel}` : ""}</span>
             </button>
           ))}
@@ -788,6 +798,12 @@ function CommentEditor({ title, subtitle, placeholder, initial, onClose, onSave 
 }
 
 // ── Estilos ─────────────────────────────────────────────────────────────────────
+// Etiqueta de las fichas de bancos (plantilla de banco: NIM, costo de riesgo, NPL…).
+const bankTag: React.CSSProperties = {
+  display: "inline-block", verticalAlign: "middle", marginLeft: 10, padding: "1px 7px", borderRadius: 4,
+  fontFamily: FONT_SECONDARY, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase",
+  color: PATRIA.kingBlue, background: "rgba(32,68,220,0.08)", border: "1px solid rgba(32,68,220,0.25)",
+};
 const stickyLeft: React.CSSProperties = { position: "sticky", left: 0, zIndex: 1 };
 // Barra de sección (la franja oscura de la hoja): título a la izquierda, etiquetas centradas.
 const bar: React.CSSProperties = {

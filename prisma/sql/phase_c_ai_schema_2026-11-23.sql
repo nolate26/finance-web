@@ -481,16 +481,56 @@ COMMENT ON COLUMN ai.reported_kpis.kpi_order IS 'Orden.';
 COMMENT ON COLUMN ai.reported_kpis.value IS 'Valor.';
 COMMENT ON COLUMN ai.reported_kpis.updated_at IS 'Última carga.';
 
+-- ── ai.reported_bank_financials ──────────────────────────────────────────────
+CREATE VIEW ai.reported_bank_financials AS
+SELECT x.ticker AS bbg_ticker, x.currency, x.fx::float8 AS fx_local_per_usd, x.period_type, (CASE x.period_type WHEN 'A' THEN 'annual' WHEN 'Q' THEN 'quarter' WHEN 'L' THEN 'ltm' WHEN 'Y' THEN 'ytd' END) AS period_kind,
+       x.year AS fiscal_year, x.quarter, x.period_end, x.section, x.line, x.line_order, x.value::float8 AS value, x.updated_at
+  FROM bank_ficha_statements x;
+COMMENT ON VIEW ai.reported_bank_financials IS 'Estados financieros REPORTADOS de la ficha de BANCOS (Income Statement, Balance Sheet, Cash Flow), formato largo como reported_financials pero con líneas de banco: ''Revenues'', ''Net Interest Income'', ''Provision Expenses'', ''Operating Expenses'', ''Controlling Net Income'', ''Interest earning assets'', ''Gross loans'', ''Commercial loans'', ''Mortgage loans'', ''Consumer loans'', ''Allowances for loan losses'', ''Total deposits'', ''Tangible Equity'', ''Overdue loans'', ''Dividends Paid''… Montos en MILLONES de la moneda reportada (costos y provisiones en NEGATIVO). Mismas reglas de período que reported_financials. Los ratios (NIM, costo de riesgo, NPL, ROAE) NO están guardados: se calculan.';
+COMMENT ON COLUMN ai.reported_bank_financials.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker.';
+COMMENT ON COLUMN ai.reported_bank_financials.currency IS 'Moneda reportada (''CLP'', ''USD'').';
+COMMENT ON COLUMN ai.reported_bank_financials.fx_local_per_usd IS 'Tipo de cambio moneda local por USD de la última carga.';
+COMMENT ON COLUMN ai.reported_bank_financials.period_type IS '''A'' anual | ''Q'' trimestre | ''L'' LTM | ''Y'' acumulado del año.';
+COMMENT ON COLUMN ai.reported_bank_financials.period_kind IS 'annual / quarter / ltm / ytd.';
+COMMENT ON COLUMN ai.reported_bank_financials.fiscal_year IS 'Año.';
+COMMENT ON COLUMN ai.reported_bank_financials.quarter IS '0 en anuales; 1..4 en trimestres, LTM y acumulados.';
+COMMENT ON COLUMN ai.reported_bank_financials.period_end IS 'Fecha de cierre del período.';
+COMMENT ON COLUMN ai.reported_bank_financials.section IS '''Income Statement'' | ''Balance Sheet'' | ''Cash Flow''.';
+COMMENT ON COLUMN ai.reported_bank_financials.line IS 'Línea de banco (''Net Interest Income'', ''Gross loans'', ''Total deposits'', ''Tangible Equity''…).';
+COMMENT ON COLUMN ai.reported_bank_financials.line_order IS 'Orden dentro de la sección.';
+COMMENT ON COLUMN ai.reported_bank_financials.value IS 'Valor reportado.';
+COMMENT ON COLUMN ai.reported_bank_financials.updated_at IS 'Última carga.';
+
+-- ── ai.reported_bank_kpis ────────────────────────────────────────────────────
+CREATE VIEW ai.reported_bank_kpis AS
+SELECT x.ticker AS bbg_ticker, x.currency, x.fx::float8 AS fx_local_per_usd, x.period_type, (CASE x.period_type WHEN 'A' THEN 'annual' WHEN 'Q' THEN 'quarter' WHEN 'L' THEN 'ltm' WHEN 'Y' THEN 'ytd' END) AS period_kind,
+       x.year AS fiscal_year, x.quarter, x.period_end, x.section, x.kpi, x.kpi_order, x.value::float8 AS value, x.updated_at
+  FROM bank_ficha_kpis x;
+COMMENT ON VIEW ai.reported_bank_kpis IS 'KPIs REPORTADOS de la ficha de BANCOS (bloques libres por subtítulo), anuales y trimestrales. Mismas reglas de período que reported_financials.';
+COMMENT ON COLUMN ai.reported_bank_kpis.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker.';
+COMMENT ON COLUMN ai.reported_bank_kpis.currency IS 'Moneda reportada.';
+COMMENT ON COLUMN ai.reported_bank_kpis.fx_local_per_usd IS 'Tipo de cambio local por USD.';
+COMMENT ON COLUMN ai.reported_bank_kpis.period_type IS '''A'' | ''Q'' | ''L'' | ''Y''.';
+COMMENT ON COLUMN ai.reported_bank_kpis.period_kind IS 'annual / quarter / ltm / ytd.';
+COMMENT ON COLUMN ai.reported_bank_kpis.fiscal_year IS 'Año.';
+COMMENT ON COLUMN ai.reported_bank_kpis.quarter IS '0 en anuales; 1..4 si no.';
+COMMENT ON COLUMN ai.reported_bank_kpis.period_end IS 'Cierre del período.';
+COMMENT ON COLUMN ai.reported_bank_kpis.section IS 'Subtítulo del bloque de KPIs.';
+COMMENT ON COLUMN ai.reported_bank_kpis.kpi IS 'Nombre del KPI.';
+COMMENT ON COLUMN ai.reported_bank_kpis.kpi_order IS 'Orden.';
+COMMENT ON COLUMN ai.reported_bank_kpis.value IS 'Valor.';
+COMMENT ON COLUMN ai.reported_bank_kpis.updated_at IS 'Última carga.';
+
 -- ── ai.reported_financials_comments ──────────────────────────────────────────
 CREATE VIEW ai.reported_financials_comments AS
 SELECT c.ticker AS bbg_ticker, c.year AS fiscal_year, c.quarter, c.source, c.section, c.line, c.target, c.comment,
        (SELECT u.name FROM users u WHERE lower(u.email) = lower(c.created_by) LIMIT 1) AS author, c.created_at, c.updated_at
   FROM ficha_comments c;
-COMMENT ON VIEW ai.reported_financials_comments IS 'Comentarios de los analistas sobre la última ficha de una empresa (pestaña Chile → Last Ficha), anclados al trimestre base comentado.';
+COMMENT ON VIEW ai.reported_financials_comments IS 'Comentarios de los analistas sobre la última ficha de una empresa o banco (pestaña Chile/Latam → Last Ficha), anclados al trimestre base comentado.';
 COMMENT ON COLUMN ai.reported_financials_comments.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker.';
 COMMENT ON COLUMN ai.reported_financials_comments.fiscal_year IS 'Año del trimestre base.';
 COMMENT ON COLUMN ai.reported_financials_comments.quarter IS 'Trimestre base (1..4).';
-COMMENT ON COLUMN ai.reported_financials_comments.source IS '''statement'' (reported_financials) | ''kpi'' (reported_kpis).';
+COMMENT ON COLUMN ai.reported_financials_comments.source IS '''statement'' (reported_financials, o reported_bank_financials si el ticker es un banco) | ''kpi'' (reported_kpis / reported_bank_kpis).';
 COMMENT ON COLUMN ai.reported_financials_comments.section IS 'Sección de la línea comentada.';
 COMMENT ON COLUMN ai.reported_financials_comments.line IS 'Línea o KPI comentado.';
 COMMENT ON COLUMN ai.reported_financials_comments.target IS 'Qué se comenta: ''line'' = la fila; ''yoy''/''qoq'' = variación; ''A2025'' = valor anual; ''Q2026-3'' = valor del 3T26.';
@@ -911,6 +951,8 @@ COMMENT ON COLUMN ai.useful_links.created_at IS 'Creado.';
 COMMENT ON TABLE public.admin_change_log IS 'Bitácora append-only de todo cambio que un admin hace desde la web (entidad, llave, campo, valor anterior/nuevo, quién y cuándo). Permite revertir. No es data de negocio.';
 COMMENT ON TABLE public.fichas IS 'Fichas en PDF (tearsheets) de una empresa o multi-empresa, guardadas en R2. Una viva por ticker. Vista para IA: ai.tearsheet_pdfs.';
 COMMENT ON TABLE public.ficha_tickers IS 'Empresas de cada ficha PDF multi-empresa. Vista para IA: ai.tearsheet_pdf_securities.';
+COMMENT ON TABLE public.bank_ficha_statements IS 'Estados financieros reportados de la ficha de BANCOS (hoja Send Ficha, macro SubirFichaBanco → /api/ficha/ingest kind=bank). Mismas columnas que ficha_statements. Vista para IA: ai.reported_bank_financials.';
+COMMENT ON TABLE public.bank_ficha_kpis IS 'KPIs reportados de la ficha de BANCOS. Mismas columnas que ficha_kpis. Vista para IA: ai.reported_bank_kpis.';
 COMMENT ON TABLE public.pick_sectors IS 'Sectores de Top Picks, por región (CHILE / LATAM).';
 COMMENT ON TABLE public.pick_sector_members IS 'Analistas de cada sector de Top Picks (quién puede agregar picks; picks de no-miembros quedan legacy).';
 COMMENT ON TABLE public.sectors IS 'Sectores del Team Planning (grilla de tareas). is_general = Coordinación General.';

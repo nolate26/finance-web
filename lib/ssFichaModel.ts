@@ -1,5 +1,6 @@
 // Fuentes nuevas de Stock Selection (Chile):
 //   · Fundamentales trimestrales → ficha_statements (macro SubirFicha → POST /api/ficha/ingest)
+//     y, para bancos, bank_ficha_statements (macro SubirFichaBanco, mismo endpoint con kind=bank)
 //   · Proyecciones, payout, Rec y TP → model_headers/model_financials y bank_headers/bank_financials
 //
 // Reemplazan a stock_selection_v1 y a proyecciones_financieras (+ proyecciones_override), todas
@@ -51,15 +52,42 @@ export const FICHA_LINES: { metric: string; section: string; line: string; serie
   { metric: "minority_interest", section: "Balance Sheet",    line: "Minorities" },
 ];
 
-/** Fundamentales de todas las fichas cargadas, por ticker normalizado ("ANDINAB CI"). */
+// Ficha de BANCOS (bank_ficha_statements, macro SubirFichaBanco): sin EBITDA, EBIT ni deuda
+// neta (un banco no tiene EV), y el patrimonio es el Tangible Equity de la hoja.
+export const BANK_FICHA_LINES: typeof FICHA_LINES = [
+  { metric: "revenue",           section: "Income Statement", line: "Revenues" },
+  { metric: "utilidad",          section: "Income Statement", line: "Controlling Net Income" },
+  { metric: "shares",            section: "Income Statement", line: "# Shares (mn)" },
+  { metric: "shares",            section: "Income Statement", line: "# Shares (mn) A", series: "A" },
+  { metric: "shares",            section: "Income Statement", line: "# Shares (mn) B", series: "B" },
+  { metric: "equity",            section: "Balance Sheet",    line: "Tangible Equity" },
+  { metric: "minority_interest", section: "Balance Sheet",    line: "Minorities" },
+];
+
+type FichaRow = { ticker: string; currency: string; periodType: string; year: number; quarter: number; section: string; line: string; value: unknown };
+
+/**
+ * Fundamentales de todas las fichas cargadas, por ticker normalizado ("ANDINAB CI"): las de
+ * empresas (ficha_statements) y las de bancos (bank_ficha_statements). Si un ticker está en
+ * las dos, gana la de banco.
+ */
 export async function loadFichaFunds(): Promise<Map<string, Fund>> {
-  const rows = await prisma.fichaStatement.findMany({
-    // Sin la columna LTM ("L"): Stock Selection arma su LTM sumando trimestres. Sí las
-    // columnas Acumulado ("Y"), base del EBITDA / Utilidad a/a.
-    where: { periodType: { in: ["A", "Q", "Y"] }, OR: FICHA_LINES.map(({ section, line }) => ({ section, line })) },
-    select: { ticker: true, currency: true, periodType: true, year: true, quarter: true, section: true, line: true, value: true },
-  });
-  const byLine = new Map(FICHA_LINES.map((m) => [`${m.section}|${m.line}`, m]));
+  // Sin la columna LTM ("L"): Stock Selection arma su LTM sumando trimestres. Sí las
+  // columnas Acumulado ("Y"), base del EBITDA / Utilidad a/a.
+  const sel = { ticker: true, currency: true, periodType: true, year: true, quarter: true, section: true, line: true, value: true } as const;
+  const whereOf = (lines: typeof FICHA_LINES) => ({ periodType: { in: ["A", "Q", "Y"] }, OR: lines.map(({ section, line }) => ({ section, line })) });
+  const [co, bk] = await Promise.all([
+    prisma.fichaStatement.findMany({ where: whereOf(FICHA_LINES), select: sel }),
+    prisma.bankFichaStatement.findMany({ where: whereOf(BANK_FICHA_LINES), select: sel }),
+  ]);
+  const banks = buildFunds(bk, BANK_FICHA_LINES);
+  const out = buildFunds(co, FICHA_LINES);
+  for (const [k, f] of banks) out.set(k, f);
+  return out;
+}
+
+function buildFunds(rows: FichaRow[], lines: typeof FICHA_LINES): Map<string, Fund> {
+  const byLine = new Map(lines.map((m) => [`${m.section}|${m.line}`, m]));
   const out = new Map<string, Fund>();
   for (const r of rows) {
     const k = normBBG(r.ticker);

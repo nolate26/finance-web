@@ -9,13 +9,16 @@
 // la acción, es sólo un factor de escala (Andina: CLP bn → 0,001). Si las monedas difieren,
 // es el tipo de cambio que eligió el analista (Enaex: modelo en USD, cotiza en CLP → 0,001 =
 // 1 USD = 1.000 CLP). Esta función decide cuál es y lo escribe en claro.
+//
+// En pantalla sólo se muestra el TIPO DE CAMBIO (fxRate): los factores de escala (0,001, 1…)
+// no se muestran, son internos del cálculo del market cap.
 
 export type FxKind = "none" | "scale" | "fx" | "unknown";
 
 export interface FxReading {
   kind:   FxKind;
   value:  number | null;   // fx_eop tal cual
-  /** Texto principal: "1 USD = 1.000 CLP" · "Escala ×0,001 (mn → miles de mn)" · "Sin conversión". */
+  /** Texto principal: "1 USD = 1,000 CLP" · "Same currency (scale ×0.001)" · "No conversion". */
   text:   string;
   /** Detalle técnico para el tooltip. */
   detail: string;
@@ -28,26 +31,26 @@ export function ccyCode(raw: string | null | undefined): string | null {
 }
 
 const fmtRate = (v: number) =>
-  v.toLocaleString("es-CL", { maximumFractionDigits: v >= 100 ? 1 : v >= 1 ? 4 : 6 });
+  v.toLocaleString("en-US", { maximumFractionDigits: v >= 100 ? 1 : v >= 1 ? 4 : 6 });
 
-/** Valor crudo del FX para las celdas de la tabla. */
+/** Valor crudo del FX (tooltips / export). */
 export const fmtFxRaw = (v: number | null): string =>
   v == null ? "—" : v.toLocaleString("en-US", { maximumSignificantDigits: 6 });
 
 export function readFxEop(fx: number | null, modelCcyRaw: string | null, listingCcyRaw: string | null): FxReading {
   const model = ccyCode(modelCcyRaw), listing = ccyCode(listingCcyRaw);
   if (fx == null || !isFinite(fx) || fx <= 0) {
-    return { kind: "none", value: null, text: "Sin FX en el modelo", detail: "El modelo no trae fx_eop: el market cap se toma sin convertir (× 1)." };
+    return { kind: "none", value: null, text: "No FX in the model", detail: "The model has no fx_eop: market cap is taken as is (× 1)." };
   }
   const same = model != null && listing != null && model === listing;
   const unknown = model == null || listing == null;
 
   if (Math.abs(fx - 1) < 1e-9) {
     return {
-      kind: "none", value: fx, text: "Sin conversión (× 1)",
+      kind: "none", value: fx, text: "No conversion",
       detail: same || unknown
-        ? `Precio × acciones queda en la escala del modelo${model ? ` (${model})` : ""}.`
-        : `OJO: el modelo está en ${model} y la acción cotiza en ${listing}, pero el FX es 1: el market cap no se convierte.`,
+        ? `Price × shares is already in the model's scale${model ? ` (${model})` : ""}.`
+        : `WARNING: the model is in ${model} and the stock trades in ${listing}, but FX is 1: market cap is not converted.`,
     };
   }
 
@@ -55,26 +58,23 @@ export function readFxEop(fx: number | null, modelCcyRaw: string | null, listing
     const pow = Math.round(Math.log10(fx));
     const isPow10 = Math.abs(Math.log10(fx) - pow) < 1e-6;
     if (!isPow10) {
-      // Misma moneda pero no es potencia de 10: parece un tipo de cambio (o una escala mal
-      // cargada, ej. 1/950). No se puede leer en claro → se muestra crudo y se avisa.
       return {
         kind: "unknown", value: fx, text: `× ${fmtFxRaw(fx)}`,
-        detail: `OJO: modelo y cotización figuran en ${model}, pero el fx_eop (${fmtFxRaw(fx)}) no es una escala limpia (0,001, 1…). `
-          + `Puede ser un tipo de cambio o la moneda de cotización estar mal registrada. Revisar con el analista.`,
+        detail: `WARNING: model and listing are both ${model}, but fx_eop (${fmtFxRaw(fx)}) is not a clean scale (0.001, 1…). `
+          + `It may be an FX rate or the listing currency may be wrong. Check with the analyst.`,
       };
     }
-    const scale = pow === -3 ? " (mn → miles de mn)" : pow === 3 ? " (miles de mn → mn)" : "";
     return {
       kind: "scale", value: fx,
-      text: `Escala × ${fmtFxRaw(fx)}${scale}`,
-      detail: `Modelo y cotización en ${model}: el fx_eop no es un tipo de cambio sino un factor de escala sobre precio × acciones.`,
+      text: `Same currency (${model})`,
+      detail: `Model and listing in ${model}: fx_eop ${fmtFxRaw(fx)} is not an FX rate, only a scale factor on price × shares.`,
     };
   }
 
   if (unknown) {
     return {
       kind: "unknown", value: fx, text: `× ${fmtFxRaw(fx)}`,
-      detail: `fx_eop = ${fmtFxRaw(fx)} (precio × acciones → moneda del modelo). No se conoce ${model ? "la moneda de cotización" : "la moneda del modelo"} para interpretarlo.`,
+      detail: `fx_eop = ${fmtFxRaw(fx)} (price × shares → model currency). The ${model ? "listing" : "model"} currency is unknown, so it can't be read as a rate.`,
     };
   }
 
@@ -83,14 +83,30 @@ export function readFxEop(fx: number | null, modelCcyRaw: string | null, listing
   return {
     kind: "fx", value: fx,
     text: perModel >= 1 ? `1 ${model} = ${fmtRate(perModel)} ${listing}` : `1 ${listing} = ${fmtRate(fx)} ${model}`,
-    detail: `Tipo de cambio que eligió el analista: precio × acciones (${listing}) × ${fmtFxRaw(fx)} = market cap en ${model}. `
-      + `Afecta el market cap, los múltiplos, la TIR y el precio implícito del DCF.`,
+    detail: `Analyst's FX: price × shares (${listing}) × ${fmtFxRaw(fx)} = market cap in ${model}. `
+      + `Drives market cap, multiples, IRR and the DCF implied price.`,
   };
 }
 
-/** fx_consensus en claro (sólo interesa si no es 1). */
-export function readFxConsensus(fx: number | null, modelCcyRaw: string | null): string | null {
-  if (fx == null || !isFinite(fx) || Math.abs(fx - 1) < 1e-9) return null;
-  const model = ccyCode(modelCcyRaw);
-  return `Consenso: modelo${model ? ` (${model})` : ""} × ${fmtFxRaw(fx)}`;
+/**
+ * Sólo el tipo de cambio, sin escalas: { rate, pair } con rate ≥ 1 ("1,000" · "CLP/USD"),
+ * o null cuando fx_eop es una escala, 1 o no se puede leer.
+ */
+export function fxRate(fx: number | null, modelCcyRaw: string | null, listingCcyRaw: string | null):
+  { rate: number; pair: string } | null {
+  const r = readFxEop(fx, modelCcyRaw, listingCcyRaw);
+  if (r.kind !== "fx" || r.value == null) return null;
+  const model = ccyCode(modelCcyRaw)!, listing = ccyCode(listingCcyRaw)!;
+  return r.value <= 1
+    ? { rate: 1 / r.value, pair: `${listing}/${model}` }
+    : { rate: r.value,     pair: `${model}/${listing}` };
+}
+
+export const fmtFxRate = (v: number | null): string => (v == null ? "—" : fmtRate(v));
+
+/** fx_consensus útil: null si es 1 o una potencia de 10 (escala, no tipo de cambio). */
+export function consensusFxRate(fx: number | null): number | null {
+  if (fx == null || !isFinite(fx) || fx <= 0) return null;
+  const l = Math.log10(fx);
+  return Math.abs(l - Math.round(l)) < 1e-6 ? null : fx;
 }

@@ -125,27 +125,27 @@ export interface DcfSheetInput {
 export function buildDcfSheet(d: DcfSheetInput) {
   const s = new Sheet();
   const rateLbl = d.mode === "fcff" ? "WACC" : "Ke";
-  s.text(0, 0, `DCF · ${d.mode === "fcff" ? "FCFF a WACC" : "Dividendos + recompras a Ke (DDM)"} · ${d.title}`, TITLE_STYLE);
-  s.text(1, 0, "Celdas amarillas con texto azul = supuestos editables; el resto se recalcula.", NOTE_STYLE);
+  s.text(0, 0, `${d.mode === "fcff" ? "DCF · FCFF at WACC" : "DDM · Dividends + buybacks at Ke"} · ${d.title}`, TITLE_STYLE);
+  s.text(1, 0, "Yellow cells with blue text = editable assumptions; everything else recalculates.", NOTE_STYLE);
 
   // ── Supuestos ──
   const R_DATE = 3, R_RATE = 4, R_G = 5;
-  s.text(R_DATE, 0, "Fecha de valoración");
+  s.text(R_DATE, 0, "Valuation date");
   s.num(R_DATE, 1, excelSerial(d.asOf), style("input", NF.date));
   s.text(R_RATE, 0, rateLbl);
   s.num(R_RATE, 1, d.rate, style("input", NF.pct));
-  s.text(R_G, 0, "Crecimiento perpetuidad (g)");
+  s.text(R_G, 0, "Terminal growth (g)");
   s.num(R_G, 1, d.growth, style("input", NF.pct));
-  s.text(6, 0, d.closedYears ? "Flujos" : "Año en curso");
-  s.text(6, 1, d.closedYears ? `Años calendario completos (primer flujo = ${d.flows[0]?.year})`
-    : d.includeCurrent ? "Incluido (sólo lo que queda)" : "Excluido (primer flujo = año siguiente completo)", style("plain", undefined, "left"));
+  s.text(6, 0, d.closedYears ? "Cash flows" : "Current year");
+  s.text(6, 1, d.closedYears ? `Full calendar years (first flow = ${d.flows[0]?.year})`
+    : d.includeCurrent ? "Included (remaining part only)" : "Excluded (first flow = next full year)", style("plain", undefined, "left"));
   const DATE = Sheet.ref(R_DATE, 1, true), RATE = Sheet.ref(R_RATE, 1, true), G = Sheet.ref(R_G, 1, true);
 
   // ── Tabla de flujos: columna A = concepto, B.. = años de flujo ──
   const R_HDR = 8;
   const years = d.flows.map(f => f.year);
   const col   = (i: number) => 1 + i;
-  s.text(R_HDR, 0, `DCF${d.ccyLabel}`, { ...HDR_STYLE, alignment: { horizontal: "left" } });
+  s.text(R_HDR, 0, `${d.mode === "fcff" ? "DCF" : "DDM"}${d.ccyLabel}`, { ...HDR_STYLE, alignment: { horizontal: "left" } });
   years.forEach((y, i) => s.text(R_HDR, col(i), `${y}E`, HDR_STYLE));
 
   let r = R_HDR + 1;
@@ -155,7 +155,7 @@ export function buildDcfSheet(d: DcfSheetInput) {
 
   // Período (años desde la fecha al 31-dic del año)
   rowOf.period = r;
-  s.text(r, 0, d.closedYears ? "Período (años completos)" : "Período (años al 31-dic)", style("sub", undefined, "left"));
+  s.text(r, 0, d.closedYears ? "Discount period (full years)" : "Discount period (years to 31-Dec)", style("sub", undefined, "left"));
   d.flows.forEach((f, i) => s.fx(r, col(i),
     d.closedYears ? `${f.year}-YEAR(${DATE})` : `MAX(0,(DATE(${f.year},12,31)-${DATE})/365)`, f.period, style("sub", NF.per)));
   r++;
@@ -196,30 +196,30 @@ export function buildDcfSheet(d: DcfSheetInput) {
     derived("capex", "(−) Capex", "plain", NF.amt, l => l.capex,
       i => has(i, "revenue", "capexPct") ? `-${A("rev", i)}*${A("capexPct", i)}` : null);
     input("as", "(+) Asset sales", l => l.assetSales, NF.amt);
-    input("dwc", "(−) Var WK", l => l.dwc, NF.amt);
+    input("dwc", "(−) Change in WK", l => l.dwc, NF.amt);
     derived("fcff", "FCFF", "total", NF.amt, l => l.fcff,
       i => `${A("nopat", i)}+N(${A("da", i)})+N(${A("capex", i)})+N(${A("as", i)})+N(${A("dwc", i)})`);
   } else {
     rowOf.fcff = r;
-    s.text(r, 0, "Dividendos + recompras", style("plain", undefined, "left"));
+    s.text(r, 0, "Dividends + buybacks", style("plain", undefined, "left"));
     d.flows.forEach((f, i) => s.num(r, col(i), f.fullFlow, style("input", NF.amt)));
     r++;
   }
 
   rowOf.frac = r;
-  s.text(r, 0, "% del año que entra", style("sub", undefined, "left"));
+  s.text(r, 0, "% of year included", style("sub", undefined, "left"));
   d.flows.forEach((f, i) => s.fx(r, col(i), `MIN(1,${A("period", i)})`, f.fraction, style("sub", NF.pct)));
   r++;
   rowOf.flow = r;
-  s.text(r, 0, "Flujo a descontar", style("main", undefined, "left"));
+  s.text(r, 0, "Flow to discount", style("main", undefined, "left"));
   d.flows.forEach((f, i) => s.fx(r, col(i), `${A("fcff", i)}*${A("frac", i)}`, f.flow, style("main", NF.amt)));
   r++;
   rowOf.df = r;
-  s.text(r, 0, "Factor de descuento", style("sub", undefined, "left"));
+  s.text(r, 0, "Discount factor", style("sub", undefined, "left"));
   d.flows.forEach((f, i) => s.fx(r, col(i), `1/(1+${RATE})^${A("period", i)}`, f.df, style("sub", NF.df)));
   r++;
   rowOf.pv = r;
-  s.text(r, 0, "Valor presente", style("pv", undefined, "left"));
+  s.text(r, 0, "Present value", style("pv", undefined, "left"));
   d.flows.forEach((f, i) => s.fx(r, col(i), `${A("flow", i)}*${A("df", i)}`, f.pv, style("pv", NF.amt)));
   r++;
 
@@ -227,7 +227,7 @@ export function buildDcfSheet(d: DcfSheetInput) {
   r += 1;
   const n    = d.flows.length;
   const last = n - 1;
-  s.text(r, 0, `DEL VALOR AL PRECIO${d.ccyLabel}`, { ...HDR_STYLE, alignment: { horizontal: "left" } });
+  s.text(r, 0, `FROM VALUE TO PRICE${d.ccyLabel}`, { ...HDR_STYLE, alignment: { horizontal: "left" } });
   s.text(r, 1, "", HDR_STYLE);
   r++;
   const put = (label: string, look: Look, nf: string, f: string | null, v: number | null) => {
@@ -237,25 +237,25 @@ export function buildDcfSheet(d: DcfSheetInput) {
   };
   const lastYear = years[last];
   const tf = d.terminalOverride === null && d.mode === "fcff" && n > 0
-    ? put(`Flujo terminal (FCFF ${lastYear}E)`, "plain", NF.amt, A("fcff", last), d.terminalSuggested)
-    : put(`Flujo terminal (${lastYear}E)`, "input", NF.amt, null, d.terminalOverride ?? d.terminalSuggested);
-  const tv    = put(`Perpetuidad al 31-dic-${lastYear} = TF × (1 + g) / (${rateLbl} − g)`, "plain", NF.amt, `${tf}*(1+${G})/(${RATE}-${G})`, d.tv);
-  const pvTv  = put("PV de la perpetuidad", "main", NF.amt, `${tv}*${A("df", last)}`, d.pvTv);
-  const pvF   = put(`PV de los flujos (${n} años)`, "main", NF.amt, `SUM(${A("pv", 0)}:${A("pv", last)})`, d.pvFlows);
-  const ev    = put(d.mode === "fcff" ? "Enterprise Value" : "Valor del patrimonio", "total", NF.amt, `${pvF}+${pvTv}`, d.ev);
+    ? put(`Terminal flow (FCFF ${lastYear}E)`, "plain", NF.amt, A("fcff", last), d.terminalSuggested)
+    : put(`Terminal flow (${lastYear}E)`, "input", NF.amt, null, d.terminalOverride ?? d.terminalSuggested);
+  const tv    = put(`Terminal value at 31-Dec-${lastYear} = TF × (1 + g) / (${rateLbl} − g)`, "plain", NF.amt, `${tf}*(1+${G})/(${RATE}-${G})`, d.tv);
+  const pvTv  = put("PV of terminal value", "main", NF.amt, `${tv}*${A("df", last)}`, d.pvTv);
+  const pvF   = put(`PV of flows (${n} years)`, "main", NF.amt, `SUM(${A("pv", 0)}:${A("pv", last)})`, d.pvFlows);
+  const ev    = put(d.mode === "fcff" ? "Enterprise Value" : "Equity value", "total", NF.amt, `${pvF}+${pvTv}`, d.ev);
   const bridgeRefs = d.bridge.map(b => put(`− ${b.label}`, "input", NF.amt, null, b.value));
   const eq    = bridgeRefs.length
-    ? put("Patrimonio", "total", NF.amt, `${ev}-${bridgeRefs.join("-")}`, d.equity)
+    ? put("Equity value", "total", NF.amt, `${ev}-${bridgeRefs.join("-")}`, d.equity)
     : ev;
-  const mcap  = put("Market cap actual (escala del modelo)", "input", NF.amt, null, d.refMcap);
-  const px    = put("Precio actual (LCCY)", "input", NF.price, null, d.refPrice);
-  const impl  = put("Precio implícito (LCCY) = precio × patrimonio / market cap", "pv", NF.price, `${px}*${eq}/${mcap}`, d.price);
+  const mcap  = put("Current market cap (model scale)", "input", NF.amt, null, d.refMcap);
+  const px    = put("Current price (LCCY)", "input", NF.price, null, d.refPrice);
+  const impl  = put("Implied price (LCCY) = price × equity / market cap", "pv", NF.price, `${px}*${eq}/${mcap}`, d.price);
   put("Upside", "main", NF.pct, `${impl}/${px}-1`, d.upside);
-  put("Peso de la perpetuidad", "sub", NF.pct, `${pvTv}/${ev}`, d.ev ? (d.pvTv ?? 0) / d.ev : null);
+  put("Terminal value share", "sub", NF.pct, `${pvTv}/${ev}`, d.ev ? (d.pvTv ?? 0) / d.ev : null);
 
   // ── Sensibilidad (valores) ──
   r += 1;
-  s.text(r, 0, `Sensibilidad: precio implícito (LCCY) · ${rateLbl} (filas) × g (columnas)`, style("main", undefined, "left"));
+  s.text(r, 0, `Sensitivity: implied price (LCCY) · ${rateLbl} (rows) × g (columns)`, style("main", undefined, "left"));
   r++;
   s.text(r, 0, `${rateLbl} \\ g`, { ...HDR_STYLE, alignment: { horizontal: "left" } });
   d.sens.growths.forEach((g, j) => s.num(r, 1 + j, g, { ...HDR_STYLE, numFmt: NF.pct }));
@@ -265,7 +265,7 @@ export function buildDcfSheet(d: DcfSheetInput) {
     d.sens.growths.forEach((_, j) => s.num(r, 1 + j, d.sens.prices[i]?.[j] ?? null, style("plain", NF.price)));
     r++;
   });
-  s.text(r, 0, "Valores calculados en la web con los supuestos del momento del export; no se recalculan.", NOTE_STYLE);
+  s.text(r, 0, "Values computed on the web with the assumptions at export time; they do not recalculate.", NOTE_STYLE);
 
   return s.toWs([62, ...Array.from({ length: Math.max(n, d.sens.growths.length) }, () => 14)], { rows: R_HDR + 1, cols: 1 });
 }
@@ -300,8 +300,8 @@ export interface IrrSheetInput {
 export function buildIrrSheet(d: IrrSheetInput) {
   const s = new Sheet();
   const multLbl = d.mode === "pe" ? "P/E" : "P/BV";
-  s.text(0, 0, `TIR implícita (XIRR) · flujos totales al accionista · salida por ${multLbl} · ${d.title}`, TITLE_STYLE);
-  s.text(1, 0, "Celdas amarillas con texto azul = supuestos editables; el resto se recalcula.", NOTE_STYLE);
+  s.text(0, 0, `Implied IRR (XIRR) · total shareholder flows · exit at ${multLbl} · ${d.title}`, TITLE_STYLE);
+  s.text(1, 0, "Yellow cells with blue text = editable assumptions; everything else recalculates.", NOTE_STYLE);
 
   let r = 3;
   const put = (label: string, look: Look, nf: string, f: string | null, v: number | null) => {
@@ -312,38 +312,38 @@ export function buildIrrSheet(d: IrrSheetInput) {
   const flows = d.result.flows;
   const n     = flows.length - 1;   // años de flujo
 
-  put("Fecha de entrada", "input", NF.date, null, excelSerial(d.asOf));
-  const px    = put("Precio de entrada (LCCY)", "input", NF.price, null, d.entryPrice);
-  const pxRef = put("Precio de mercado detrás del market cap (LCCY)", "plain", NF.price, null, d.refPrice);
-  const mcap0 = put("Market cap a precio de mercado (escala del modelo)", "plain", NF.amt, null, d.result.baseMcap);
-  const entry = put("Market cap de entrada = market cap × precio entrada / precio mercado", "main", NF.amt,
+  put("Entry date", "input", NF.date, null, excelSerial(d.asOf));
+  const px    = put("Entry price (LCCY)", "input", NF.price, null, d.entryPrice);
+  const pxRef = put("Market price behind the market cap (LCCY)", "plain", NF.price, null, d.refPrice);
+  const mcap0 = put("Market cap at market price (model scale)", "plain", NF.amt, null, d.result.baseMcap);
+  const entry = put("Entry market cap = market cap × entry price / market price", "main", NF.amt,
     d.entryPrice !== null && d.refPrice ? `${mcap0}*${px}/${pxRef}` : `${mcap0}`, d.result.entry);
   let mult: string, ke: string;
   if (d.mode === "pe") {
-    mult = put("P/E de salida", "input", NF.mult, null, d.exitPe);
-    ke   = put("Ke (referencia)", "input", NF.pct, null, d.ke);
+    mult = put("Exit P/E", "input", NF.mult, null, d.exitPe);
+    ke   = put("Ke (hurdle)", "input", NF.pct, null, d.ke);
   } else {
-    const roe = put("ROE sostenible", "input", NF.pct, null, d.sustRoe);
-    const g   = put("Crecimiento largo plazo (g)", "input", NF.pct, null, d.growth);
-    ke   = put("Ke (tasa del P/BV teórico y referencia)", "input", NF.pct, null, d.ke);
-    mult = put("P/BV teórico de salida = (ROE − g) / (Ke − g)", "main", NF.mult, `(${roe}-${g})/(${ke}-${g})`,
+    const roe = put("Sustainable ROE", "input", NF.pct, null, d.sustRoe);
+    const g   = put("Long-term growth (g)", "input", NF.pct, null, d.growth);
+    ke   = put("Ke (theoretical P/BV rate and hurdle)", "input", NF.pct, null, d.ke);
+    mult = put("Theoretical exit P/BV = (ROE − g) / (Ke − g)", "main", NF.mult, `(${roe}-${g})/(${ke}-${g})`,
       d.ke > d.growth ? (d.sustRoe - d.growth) / (d.ke - d.growth) : null);
   }
-  s.text(r, 0, "Recompras");
-  s.text(r++, 1, d.includeBuybacks ? "Incluidas en el flujo" : "Excluidas", style("plain", undefined, "left"));
+  s.text(r, 0, "Buybacks");
+  s.text(r++, 1, d.includeBuybacks ? "Included in the flow" : "Excluded", style("plain", undefined, "left"));
 
   // ── Flujos: columna A = concepto, B = hoy, C.. = años ──
   r += 1;
   const R_HDR = r;
-  s.text(r, 0, `Flujos${d.ccyLabel}`, { ...HDR_STYLE, alignment: { horizontal: "left" } });
-  flows.forEach((f, i) => s.text(r, 1 + i, f.t === 0 ? "Hoy" : `${f.year}E`, HDR_STYLE));
+  s.text(r, 0, `Cash flows${d.ccyLabel}`, { ...HDR_STYLE, alignment: { horizontal: "left" } });
+  flows.forEach((f, i) => s.text(r, 1 + i, f.t === 0 ? "Today" : `${f.year}E`, HDR_STYLE));
   r++;
   const R_DATE = r, R_DIV = r + 1, R_BASE = r + 2, R_EXIT = r + 3, R_TOT = r + 4;
-  s.text(R_DATE, 0, "Fecha del flujo", style("sub", undefined, "left"));
-  s.text(R_DIV,  0, d.includeBuybacks ? "Dividendos + recompras" : "Dividendos", style("plain", undefined, "left"));
-  s.text(R_BASE, 0, `Base de salida (${d.baseLabel})`, style("plain", undefined, "left"));
-  s.text(R_EXIT, 0, `Valor de salida = base × ${multLbl}`, style("main", undefined, "left"));
-  s.text(R_TOT,  0, "Flujo total", style("pv", undefined, "left"));
+  s.text(R_DATE, 0, "Flow date", style("sub", undefined, "left"));
+  s.text(R_DIV,  0, d.includeBuybacks ? "Dividends + buybacks" : "Dividends", style("plain", undefined, "left"));
+  s.text(R_BASE, 0, `Exit base (${d.baseLabel})`, style("plain", undefined, "left"));
+  s.text(R_EXIT, 0, `Exit value = base × ${multLbl}`, style("main", undefined, "left"));
+  s.text(R_TOT,  0, "Total flow", style("pv", undefined, "left"));
   flows.forEach((f, i) => {
     const c = 1 + i;
     if (i === 0) {
@@ -363,14 +363,14 @@ export function buildIrrSheet(d: IrrSheetInput) {
   r = R_TOT + 2;
 
   const span = (row: number) => `${Sheet.ref(row, 1)}:${Sheet.ref(row, 1 + n)}`;
-  const irr = put(`TIR implícita (${n}A) = XIRR(flujo total, fechas)`, "pv", NF.pct, `XIRR(${span(R_TOT)},${span(R_DATE)})`, d.result.irr);
+  const irr = put(`Implied IRR (${n}Y) = XIRR(total flow, dates)`, "pv", NF.pct, `XIRR(${span(R_TOT)},${span(R_DATE)})`, d.result.irr);
   put("Spread vs Ke", "main", NF.pct, `${irr}-${ke}`, d.result.irr !== null ? d.result.irr - d.ke : null);
 
   // ── Sensibilidad (valores) ──
   r += 1;
-  s.text(r++, 0, `Sensibilidad: TIR (${n}A) según ${d.mode === "pe" ? "P/E de salida" : "ROE sostenible"}`, style("main", undefined, "left"));
-  s.text(r, 0, d.mode === "pe" ? "P/E de salida" : "ROE sostenible", { ...HDR_STYLE, alignment: { horizontal: "left" } });
-  s.text(r++, 1, "TIR", HDR_STYLE);
+  s.text(r++, 0, `Sensitivity: IRR (${n}Y) by ${d.mode === "pe" ? "exit P/E" : "sustainable ROE"}`, style("main", undefined, "left"));
+  s.text(r, 0, d.mode === "pe" ? "Exit P/E" : "Sustainable ROE", { ...HDR_STYLE, alignment: { horizontal: "left" } });
+  s.text(r++, 1, "IRR", HDR_STYLE);
   for (const row of d.sensRows) {
     const v = computeModelIrr(d.years, {
       horizon: d.horizon, exitMultiple: row.mult, entryScale: d.entryScale, includeBuybacks: d.includeBuybacks,
@@ -379,7 +379,7 @@ export function buildIrrSheet(d: IrrSheetInput) {
     s.text(r, 0, row.label, style("main", undefined, "left"));
     s.num(r++, 1, v, style("plain", NF.pct));
   }
-  s.text(r, 0, "Valores calculados en la web con los supuestos del momento del export; no se recalculan.", NOTE_STYLE);
+  s.text(r, 0, "Values computed on the web with the assumptions at export time; they do not recalculate.", NOTE_STYLE);
 
   return s.toWs([62, ...flows.map(() => 14)], { rows: R_HDR + 1, cols: 1 });
 }

@@ -13,6 +13,9 @@ export const dynamic = "force-dynamic";
 //                                                    de Chile (default) o de Latam
 //   GET /api/chile/last-ficha?ticker=X[&fy=&q=]     → la ficha, con trimestre base fy/q
 //                                                    (por defecto el último cargado)
+//   … &kind=bank                                     → ficha de BANCO (bank_ficha_statements /
+//                                                    bank_ficha_kpis, plantilla BANK_TEMPLATE).
+//                                                    La lista trae empresas y bancos con su `kind`.
 //
 // Columnas: todos los años ("A") + el LTM de la hoja ("L", uno por compañía) + "Acumulado n-1"
 // y "Acumulado" ("Y", un par por compañía) + los últimos 5 trimestres terminando en el base,
@@ -26,8 +29,11 @@ export const dynamic = "force-dynamic";
 // por nombre; los ratios (márgenes, Net Debt/EBITDA, ROE, ROIC…) se calculan acá a partir de
 // esas líneas. Lo que se subió y no está en la plantilla va al final, en "Otros datos".
 
+export type LastFichaKind = "company" | "bank";
+
 export interface LastFichaCompany {
   ticker: string;
+  kind: LastFichaKind;
   name: string | null;
   lastLabel: string | null; // "3Q26"
   updatedAt: string;        // última carga de la ficha (ISO)
@@ -81,6 +87,7 @@ export interface LastFichaComment {
 
 export interface LastFichaPayload {
   ticker: string;
+  kind: LastFichaKind;
   name: string | null;
   currency: string;              // moneda en que vienen los montos (USD si se convirtió)
   reportedCurrency: string;      // moneda de la hoja
@@ -120,9 +127,13 @@ interface Ctx {
   /** Valor tal como se subió en la columna (sin cálculos). */
   raw: (sec: string, line: string, c: Col) => Num;
   /** Flujo de 12 meses que termina en la columna: año, LTM, o suma de 4 trimestres. */
-  flow12: (line: string, c: Col) => Num;
+  flow12: (line: string, c: Col, sec?: string) => Num;
   /** Saldo de balance un año antes de la columna (denominador de ROE / ROIC). */
   prevStock: (line: string, c: Col) => Num;
+  /** Saldo promedio: (cierre de la columna + cierre un año antes) / 2. */
+  avgStock: (line: string, c: Col) => Num;
+  /** La misma columna un año antes (para flujos: 2025 → 2024, 3Q26 → 3Q25, LTM → LTM previo). */
+  yearBefore: (c: Col) => Col | null;
 }
 
 // ── Plantilla (= hoja "Send Ficha") ────────────────────────────────────────────
@@ -210,6 +221,74 @@ const TEMPLATE: Record<string, TRow[]> = {
   ],
 };
 
+// ── Plantilla de BANCOS (= hoja "Send Ficha" de bancos) ─────────────────────────
+// Ratios bancarios calculados con las líneas subidas. Flujos de 12 meses (año, LTM o suma de
+// 4 trimestres) sobre saldos PROMEDIO (cierre actual + cierre un año antes) / 2.
+const ofRevenues = (num: string, absolute = false) => (x: Ctx, c: Col) => {
+  const n = x.raw(IS, num, c);
+  return div(absolute ? abs(n) : n, x.raw(IS, "Revenues", c));
+};
+const BANK_TEMPLATE: Record<string, TRow[]> = {
+  [IS]: [
+    { k: "line", line: "Revenues", bold: true },
+    { k: "line", line: "Net Interest Income", indent: true },
+    { k: "line", line: "Provision Expenses" },
+    { k: "line", line: "Operating Expenses" },
+    { k: "line", line: "EBT", bold: true, borderTop: true },
+    { k: "line", line: "Tax" },
+    { k: "line", line: "Minorities" },
+    { k: "line", line: "Ectraordinary items / Disc. Oper" },
+    { k: "line", line: "Controlling Net Income", bold: true, borderTop: true, borderBottom: true },
+    { k: "calc", line: "NII / Revenues", fmt: "pct", f: ofRevenues("Net Interest Income") },
+    { k: "calc", line: "Cost / Income", fmt: "pct", f: ofRevenues("Operating Expenses", true) },
+    { k: "calc", line: "Provisions / Revenues", fmt: "pct", f: ofRevenues("Provision Expenses", true) },
+    { k: "calc", line: "Effective Tax Rate", fmt: "pct", f: (x, c) => div(abs(x.raw(IS, "Tax", c)), x.raw(IS, "EBT", c)) },
+    { k: "calc", line: "Net Margin", fmt: "pct", f: ofRevenues("Controlling Net Income") },
+    // NIM: NII de 12 meses sobre activos que devengan interés promedio.
+    { k: "calc", line: "NIM", fmt: "pct", bold: true, f: (x, c) => div(x.flow12("Net Interest Income", c), x.avgStock("Interest earning assets", c)) },
+    // Costo de riesgo: gasto en provisiones de 12 meses sobre colocaciones brutas promedio.
+    { k: "calc", line: "Cost of Risk", fmt: "pct", bold: true, f: (x, c) => div(abs(x.flow12("Provision Expenses", c)), x.avgStock("Gross loans", c)) },
+  ],
+  [BS]: [
+    { k: "line", line: "Interest earning assets" },
+    { k: "line", line: "Gross loans", bold: true },
+    { k: "line", line: "Commercial loans", indent: true },
+    { k: "line", line: "Mortgage loans", indent: true },
+    { k: "line", line: "Consumer loans", indent: true },
+    { k: "line", line: "Allowances for loan losses" },
+    { k: "line", line: "Total Assets", bold: true, borderTop: true },
+    { k: "line", line: "Total deposits" },
+    { k: "line", line: "Minorities" },
+    { k: "line", line: "Tangible Equity", bold: true },
+    { k: "line", line: "Total Liabilities" },
+    { k: "line", line: "Overdue loans", borderTop: true },
+    { k: "blank" },
+    { k: "calc", line: "Loans / Deposits", fmt: "pct", f: (x, c) => div(x.raw(BS, "Gross loans", c), x.raw(BS, "Total deposits", c)) },
+    { k: "calc", line: "Commercial / Loans", fmt: "pct", indent: true, f: (x, c) => div(x.raw(BS, "Commercial loans", c), x.raw(BS, "Gross loans", c)) },
+    { k: "calc", line: "Mortgage / Loans", fmt: "pct", indent: true, f: (x, c) => div(x.raw(BS, "Mortgage loans", c), x.raw(BS, "Gross loans", c)) },
+    { k: "calc", line: "Consumer / Loans", fmt: "pct", indent: true, f: (x, c) => div(x.raw(BS, "Consumer loans", c), x.raw(BS, "Gross loans", c)) },
+    { k: "calc", line: "NPL (Overdue / Loans)", fmt: "pct", bold: true, f: (x, c) => div(x.raw(BS, "Overdue loans", c), x.raw(BS, "Gross loans", c)) },
+    { k: "calc", line: "Coverage (Allowances / Overdue)", fmt: "pct", f: (x, c) => div(abs(x.raw(BS, "Allowances for loan losses", c)), x.raw(BS, "Overdue loans", c)) },
+    { k: "calc", line: "Allowances / Loans", fmt: "pct", f: (x, c) => div(abs(x.raw(BS, "Allowances for loan losses", c)), x.raw(BS, "Gross loans", c)) },
+    { k: "calc", line: "Tangible Equity / Assets", fmt: "pct", f: (x, c) => div(x.raw(BS, "Tangible Equity", c), x.raw(BS, "Total Assets", c)) },
+    { k: "calc", line: "Leverage (Assets / Tangible Equity)", fmt: "x", f: (x, c) => div(x.raw(BS, "Total Assets", c), x.raw(BS, "Tangible Equity", c)) },
+    { k: "blank" },
+    // Utilidad de 12 meses sobre saldos promedio.
+    { k: "calc", line: "ROAE (avg. tangible equity)", fmt: "pct", bold: true, f: (x, c) => div(x.flow12("Controlling Net Income", c), x.avgStock("Tangible Equity", c)) },
+    { k: "calc", line: "ROAA (avg. assets)", fmt: "pct", f: (x, c) => div(x.flow12("Controlling Net Income", c), x.avgStock("Total Assets", c)) },
+  ],
+  [CF]: [
+    { k: "line", line: "Acquisitions Capex" },
+    { k: "line", line: "Dividends Paid" },
+    { k: "line", line: "Stock Buy Back/Issuance" },
+    // Los bancos chilenos reparten en el año t la utilidad del año t−1.
+    { k: "calc", line: "Payout (dividends paid / prior-year NI)", fmt: "pct", f: (x, c) => {
+      const prev = x.yearBefore(c);
+      return prev ? div(abs(x.flow12("Dividends Paid", c, CF)), x.flow12("Controlling Net Income", prev)) : null;
+    } },
+  ],
+};
+
 function variation(cur: Num, prev: Num, fmt: LastFichaFmt): number | "NM" | null {
   if (cur == null || prev == null) return null;
   if (fmt === "pct" || fmt === "x") return cur - prev;
@@ -235,36 +314,57 @@ export async function GET(request: NextRequest) {
     if (!tickerParam) {
       // ?region=chile (default) | latam — por country_risk de la maestra (lib/region).
       const region = parseRegion(request.nextUrl.searchParams.get("region"));
-      const [allRows, last, names, maestra] = await Promise.all([
+      const [coRows, coLast, bkRows, bkLast, names, maestra] = await Promise.all([
         prisma.fichaStatement.groupBy({ by: ["ticker"], _max: { updatedAt: true } }),
         prisma.fichaStatement.groupBy({ by: ["ticker"], where: { periodType: "Q" }, _max: { year: true } }),
+        prisma.bankFichaStatement.groupBy({ by: ["ticker"], _max: { updatedAt: true } }),
+        prisma.bankFichaStatement.groupBy({ by: ["ticker"], where: { periodType: "Q" }, _max: { year: true } }),
         companyNames(),
         loadMaestraByTicker(),
       ]);
-      const rows = allRows.filter((r) => (maestra.get(normBBG(r.ticker) ?? "")?.region ?? "chile") === region);
-      const lastYear = new Map(last.map((r) => [r.ticker, r._max.year]));
-      const lastQ = await Promise.all(rows.map(async (r) => {
-        const y = lastYear.get(r.ticker);
-        if (y == null) return null;
-        const q = await prisma.fichaStatement.aggregate({ where: { ticker: r.ticker, periodType: "Q", year: y }, _max: { quarter: true } });
-        return q._max.quarter == null ? null : qLabel(y, q._max.quarter);
-      }));
-      const companies: LastFichaCompany[] = rows
-        .map((r, i) => ({
+      const inRegion = (t: string) => (maestra.get(normBBG(t) ?? "") ?? { region: "chile" }).region === region;
+      const build = async (
+        kind: LastFichaKind,
+        allRows: { ticker: string; _max: { updatedAt: Date | null } }[],
+        last: { ticker: string; _max: { year: number | null } }[],
+        maxQ: (ticker: string, year: number) => Promise<number | null>,
+      ): Promise<LastFichaCompany[]> => {
+        const rows = allRows.filter((r) => inRegion(r.ticker));
+        const lastYear = new Map(last.map((r) => [r.ticker, r._max.year]));
+        const lastQ = await Promise.all(rows.map(async (r) => {
+          const y = lastYear.get(r.ticker);
+          if (y == null) return null;
+          const q = await maxQ(r.ticker, y);
+          return q == null ? null : qLabel(y, q);
+        }));
+        return rows.map((r, i) => ({
           ticker: r.ticker,
+          kind,
           name: names.get(normBBG(r.ticker) ?? "") ?? null,
           lastLabel: lastQ[i],
           updatedAt: (r._max.updatedAt ?? new Date(0)).toISOString(),
-        }))
-        .sort((a, b) => (a.name ?? a.ticker).localeCompare(b.name ?? b.ticker));
+        }));
+      };
+      const companies: LastFichaCompany[] = [
+        ...await build("company", coRows, coLast, async (t, y) =>
+          (await prisma.fichaStatement.aggregate({ where: { ticker: t, periodType: "Q", year: y }, _max: { quarter: true } }))._max.quarter),
+        ...await build("bank", bkRows, bkLast, async (t, y) =>
+          (await prisma.bankFichaStatement.aggregate({ where: { ticker: t, periodType: "Q", year: y }, _max: { quarter: true } }))._max.quarter),
+      ].sort((a, b) => (a.name ?? a.ticker).localeCompare(b.name ?? b.ticker));
       return NextResponse.json({ companies });
     }
 
     // ── Una compañía ──
     const ticker = normalizeTicker(tickerParam);
+    const kind: LastFichaKind = request.nextUrl.searchParams.get("kind") === "bank" ? "bank" : "company";
+    const template = kind === "bank" ? BANK_TEMPLATE : TEMPLATE;
     const [st, kp, names] = await Promise.all([
-      prisma.fichaStatement.findMany({ where: { ticker }, orderBy: { id: "asc" } }),
-      prisma.fichaKpi.findMany({ where: { ticker }, orderBy: { id: "asc" } }),
+      kind === "bank"
+        ? prisma.bankFichaStatement.findMany({ where: { ticker }, orderBy: { id: "asc" } })
+        : prisma.fichaStatement.findMany({ where: { ticker }, orderBy: { id: "asc" } }),
+      kind === "bank"
+        ? prisma.bankFichaKpi.findMany({ where: { ticker }, orderBy: { id: "asc" } })
+        : prisma.fichaKpi.findMany({ where: { ticker }, orderBy: { id: "asc" } }),
       companyNames(),
     ]);
     if (st.length === 0 && kp.length === 0) {
@@ -313,15 +413,24 @@ export async function GET(request: NextRequest) {
         if (c.t === "Y" && ytdRow) return get(sec, line, `Q${qIdx(c.y, ytdRow.quarter)}`);
         return null;
       },
-      flow12: (line, c) => {
+      flow12: (line, c, sec = IS) => {
         if (c.t === "Y") return null; // un acumulado no es un flujo de 12 meses
-        if (c.t !== "Q") return get(IS, line, pk(c));
+        if (c.t !== "Q") return get(sec, line, pk(c));
         // 4Q: el año completo sirve igual (y evita depender de que estén los 4 trimestres).
-        if (c.i % 4 === 3) { const a = get(IS, line, `A${Math.floor(c.i / 4)}`); if (a != null) return a; }
+        if (c.i % 4 === 3) { const a = get(sec, line, `A${Math.floor(c.i / 4)}`); if (a != null) return a; }
         let s = 0;
-        for (let i = c.i - 3; i <= c.i; i++) { const v = get(IS, line, `Q${i}`); if (v == null) return null; s += v; }
+        for (let i = c.i - 3; i <= c.i; i++) { const v = get(sec, line, `Q${i}`); if (v == null) return null; s += v; }
         return s;
       },
+      avgStock: (line, c) => {
+        const cur = ctx.raw(BS, line, c), prev = ctx.prevStock(line, c);
+        return cur == null || prev == null ? null : (cur + prev) / 2;
+      },
+      yearBefore: (c) =>
+        c.t === "A" ? { t: "A", y: c.y - 1 }
+        : c.t === "Q" ? { t: "Q", i: c.i - 4 }
+        : c.t === "L" && ltmI != null ? { t: "Q", i: ltmI - 4 }
+        : null,
       prevStock: (line, c) => {
         if (c.t === "Y") return null;
         const i = c.t === "A" ? null : c.t === "L" ? ltmI : c.i;
@@ -350,7 +459,7 @@ export async function GET(request: NextRequest) {
     const used = new Set<string>();
     const sections: LastFichaSection[] = [];
     for (const sec of [IS, BS, CF]) {
-      const rows = TEMPLATE[sec].map((t): LastFichaRow => {
+      const rows = template[sec].map((t): LastFichaRow => {
         if (t.k === "blank") {
           return makeRow({ source: "statement", section: sec, line: "", kind: "blank", fmt: "num", computed: false }, () => null);
         }
@@ -392,6 +501,7 @@ export async function GET(request: NextRequest) {
     }
     if (others.length) sections.push({ source: "statement", section: "Otros", title: "Otros datos de la ficha", rows: others });
 
+    // Comentarios: ficha_comments para empresas y bancos (el ticker no se repite entre ambas).
     const comments = await prisma.fichaComment.findMany({ where: { ticker, year: base.fy, quarter: base.q } });
     // La fila subida más recientemente manda: su moneda y su FX son los de la última carga.
     const latest = [...st, ...kp].reduce((mx, r) => (r.updatedAt > mx.updatedAt ? r : mx));
@@ -412,6 +522,7 @@ export async function GET(request: NextRequest) {
 
     const payload: LastFichaPayload = {
       ticker,
+      kind,
       name: names.get(normBBG(ticker) ?? "") ?? null,
       currency: converted ? "USD" : latest.currency,
       reportedCurrency: latest.currency,

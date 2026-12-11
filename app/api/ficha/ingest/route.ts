@@ -10,7 +10,11 @@ import { missingFromMaster, masterMissingMessage } from '@/lib/masterTickers';
 //
 // Body: { statements: [{ ticker, currency, fx, periodType, year, quarter, periodEnd,
 //                        section, line, lineOrder, value }],
-//         kpis:       [{ ...mismo período, section, kpi, kpiOrder, value }] }
+//         kpis:       [{ ...mismo período, section, kpi, kpiOrder, value }],
+//         kind?:      "company" (default, macro SubirFicha) | "bank" (macro SubirFichaBanco) }
+//
+// kind = "bank" escribe en bank_ficha_statements / bank_ficha_kpis: mismas columnas y reglas,
+// tablas aparte para que las líneas de bancos no entren a Stock Selection ni a Resumen.
 //
 // Siempre UPSERT por la clave única: reenviar la misma planilla pisa valores, no duplica,
 // y lo que dejó de venir NO se borra. Todo en una transacción: o entra todo o nada.
@@ -105,8 +109,16 @@ const kpiSchema = z
   })
   .superRefine(checkQuarter);
 
+// Tablas destino por tipo de ficha (whitelist: el nombre va crudo en el SQL).
+const TABLES = {
+  company: { st: Prisma.raw('ficha_statements'),      kp: Prisma.raw('ficha_kpis') },
+  bank:    { st: Prisma.raw('bank_ficha_statements'), kp: Prisma.raw('bank_ficha_kpis') },
+} as const;
+type Kind = keyof typeof TABLES;
+
 const bodySchema = z
   .object({
+    kind:       z.enum(['company', 'bank'], { errorMap: () => ({ message: 'kind debe ser "company" o "bank"' }) }).default('company'),
     statements: z.array(statementSchema, { invalid_type_error: 'statements debe ser un array' }).default([]),
     kpis:       z.array(kpiSchema, { invalid_type_error: 'kpis debe ser un array' }).default([]),
   })
@@ -162,14 +174,14 @@ function dedupeBy<T>(rows: T[], key: (r: T) => string): T[] {
 
 // Los montos viajan como texto + ::numeric para que Postgres los parsee exactos
 // (String(1e-7) = "1e-7" lo acepta numeric).
-async function upsertStatements(tx: Prisma.TransactionClient, rows: StatementRow[]) {
+async function upsertStatements(tx: Prisma.TransactionClient, kind: Kind, rows: StatementRow[]) {
   for (let i = 0; i < rows.length; i += BATCH) {
     const values = rows.slice(i, i + BATCH).map((r) => Prisma.sql`(
       ${r.ticker}, ${r.currency}, ${String(r.fx)}::numeric, ${r.periodType}, ${r.year}::int, ${r.quarter}::int,
       ${r.periodEnd}::date, ${r.section}, ${r.line}, ${r.lineOrder}::int, ${String(r.value)}::numeric, now()
     )`);
     await tx.$executeRaw`
-      INSERT INTO ficha_statements
+      INSERT INTO ${TABLES[kind].st}
         (ticker, currency, fx, period_type, year, quarter, period_end, section, line, line_order, value, updated_at)
       VALUES ${Prisma.join(values)}
       ON CONFLICT (ticker, period_type, year, quarter, section, line) DO UPDATE SET
@@ -182,14 +194,14 @@ async function upsertStatements(tx: Prisma.TransactionClient, rows: StatementRow
   }
 }
 
-async function upsertKpis(tx: Prisma.TransactionClient, rows: KpiRow[]) {
+async function upsertKpis(tx: Prisma.TransactionClient, kind: Kind, rows: KpiRow[]) {
   for (let i = 0; i < rows.length; i += BATCH) {
     const values = rows.slice(i, i + BATCH).map((r) => Prisma.sql`(
       ${r.ticker}, ${r.currency}, ${String(r.fx)}::numeric, ${r.periodType}, ${r.year}::int, ${r.quarter}::int,
       ${r.periodEnd}::date, ${r.section}, ${r.kpi}, ${r.kpiOrder}::int, ${String(r.value)}::numeric, now()
     )`);
     await tx.$executeRaw`
-      INSERT INTO ficha_kpis
+      INSERT INTO ${TABLES[kind].kp}
         (ticker, currency, fx, period_type, year, quarter, period_end, section, kpi, kpi_order, value, updated_at)
       VALUES ${Prisma.join(values)}
       ON CONFLICT (ticker, period_type, year, quarter, section, kpi) DO UPDATE SET
@@ -220,6 +232,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Payload inválido: ${formatIssues(parsed.error)}` }, { status: 400 });
     }
 
+    const kind = parsed.data.kind;
+
+    // Hoja equivocada para la macro: una ficha de banco subida con SubirFicha (o al revés)
+    // terminaría en la tabla que no es. Se reconoce por las líneas típicas de cada una.
+    const lines = new Set(parsed.data.statements.map((r) => r.line));
+    const looksBank = ['Net Interest Income', 'Gross loans', 'Total deposits'].some((l) => lines.has(l));
+    const looksCompany = ['EBITDA', 'Total Net Debt', 'COGS'].some((l) => lines.has(l));
+    if (kind === 'company' && looksBank && !looksCompany) {
+      return NextResponse.json({ error: 'La hoja parece una ficha de BANCO (Net Interest Income / Gross loans): subila con la macro SubirFichaBanco.' }, { status: 400 });
+    }
+    if (kind === 'bank' && looksCompany && !looksBank) {
+      return NextResponse.json({ error: 'La hoja parece una ficha de EMPRESA (EBITDA / Total Net Debt): subila con la macro SubirFicha.' }, { status: 400 });
+    }
+
     const periodKey = (r: { ticker: string; periodType: string; year: number; quarter: number; section: string }) =>
       `${r.ticker}|${r.periodType}|${r.year}|${r.quarter}|${r.section}`;
 
@@ -248,14 +274,14 @@ export async function POST(request: Request) {
 
     await prisma.$transaction(async (tx) => {
       for (const { t, tickers } of replaced) {
-        await tx.$executeRaw`DELETE FROM ficha_statements WHERE period_type = ${t} AND ticker IN (${Prisma.join(tickers)})`;
-        await tx.$executeRaw`DELETE FROM ficha_kpis WHERE period_type = ${t} AND ticker IN (${Prisma.join(tickers)})`;
+        await tx.$executeRaw`DELETE FROM ${TABLES[kind].st} WHERE period_type = ${t} AND ticker IN (${Prisma.join(tickers)})`;
+        await tx.$executeRaw`DELETE FROM ${TABLES[kind].kp} WHERE period_type = ${t} AND ticker IN (${Prisma.join(tickers)})`;
       }
-      await upsertStatements(tx, statements);
-      await upsertKpis(tx, kpis);
+      await upsertStatements(tx, kind, statements);
+      await upsertKpis(tx, kind, kpis);
     }, { timeout: 20_000 });
 
-    return NextResponse.json({ statements: statements.length, kpis: kpis.length });
+    return NextResponse.json({ kind, statements: statements.length, kpis: kpis.length });
   } catch (error) {
     console.error('Error en API [FichaIngest]:', error);
     return NextResponse.json({ error: 'Error interno del servidor', details: String(error) }, { status: 500 });

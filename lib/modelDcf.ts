@@ -88,7 +88,7 @@ export function computeModelDcf(years: DcfYearInput[], p: DcfParams): DcfResult 
   const empty = (issue: string): DcfResult => ({
     flows: [], pvFlows: 0, tv: null, pvTv: null, ev: null, equity: null, price: null, upside: null, tvShare: null, issue,
   });
-  if (years.length === 0) return empty("El modelo no tiene años proyectados con flujo.");
+  if (years.length === 0) return empty("The model has no projected years with cash flow.");
 
   const flows: DcfFlow[] = years.map(y => {
     const ov       = p.flowOverrides?.[y.year];
@@ -102,10 +102,10 @@ export function computeModelDcf(years: DcfYearInput[], p: DcfParams): DcfResult 
   const pvFlows = flows.reduce((s, f) => s + f.pv, 0);
 
   if (!(p.rate > p.growth)) {
-    return { ...empty("La tasa de descuento debe ser mayor que g."), flows, pvFlows };
+    return { ...empty("The discount rate must be higher than g."), flows, pvFlows };
   }
   if (p.terminalFlow === null) {
-    return { ...empty("Sin flujo terminal."), flows, pvFlows };
+    return { ...empty("No terminal flow."), flows, pvFlows };
   }
 
   const last    = flows[flows.length - 1];
@@ -119,9 +119,9 @@ export function computeModelDcf(years: DcfYearInput[], p: DcfParams): DcfResult 
   return {
     flows, pvFlows, tv, pvTv, ev, equity, price, upside,
     tvShare: ev !== 0 ? pvTv / ev : null,
-    issue: p.terminalFlow <= 0 ? "El flujo terminal es ≤ 0: la perpetuidad no es representativa."
-         : equity <= 0         ? "El patrimonio implícito es ≤ 0."
-         : p.refMcap === null  ? "Sin market cap para llevar el valor a precio por acción."
+    issue: p.terminalFlow <= 0 ? "Terminal flow is ≤ 0: the terminal value is not meaningful."
+         : equity <= 0         ? "Implied equity value is ≤ 0."
+         : p.refMcap === null  ? "No market cap to turn value into a per-share price."
          : null,
   };
 }

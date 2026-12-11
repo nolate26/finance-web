@@ -950,6 +950,8 @@ model EmpresasIndustriasV2 {
   fichaStatements    FichaStatement[]
   fichaKpis          FichaKpi[]
   fichaComments      FichaComment[]
+  bankFichaStatements BankFichaStatement[]
+  bankFichaKpis      BankFichaKpi[]
   estimatesHidden    EstimatesHidden?
 
   // @@index([tickerBloomberg]) eliminado: era un duplicado literal del índice que ya
@@ -1489,6 +1491,56 @@ model FichaKpi {
   @@unique([ticker, periodType, year, quarter, section, kpi]) // su prefijo cubre (ticker, periodType, year, quarter)
   @@index([ticker, periodEnd])
   @@map("ficha_kpis")
+}
+
+// Ficha de BANCOS: misma hoja "Send Ficha" con las líneas de un banco (Net Interest Income,
+// Provision Expenses, Gross loans, Total deposits…), subida con la macro SubirFichaBanco al
+// mismo /api/ficha/ingest con kind = "bank". Tablas aparte para que las líneas de bancos no
+// se mezclen con las de empresas, que leen Stock Selection, Resumen de Resultados y Active
+// Decisions desde ficha_statements. Mismas columnas, claves y reglas que FichaStatement /
+// FichaKpi. Los comentarios de Last Ficha de bancos van a ficha_comments (mismo ticker).
+model BankFichaStatement {
+  id         Int      @id @default(autoincrement())
+  ticker     String   @db.VarChar(100)                     // Ej: "BCI CI EQUITY" (canónico, MAYÚSCULA)
+  currency   String   @db.VarChar(10)
+  fx         Decimal  @db.Decimal(18, 6)                   // Celda C6 de la hoja
+  periodType String   @map("period_type") @db.VarChar(1)   // "A" / "Q" / "L" / "Y"
+  year       Int
+  quarter    Int                                           // 0 si es anual
+  periodEnd  DateTime @map("period_end") @db.Date
+  section    String   @db.VarChar(50)                      // "Income Statement" | "Balance Sheet" | "Cash Flow"
+  line       String   @db.VarChar(255)
+  lineOrder  Int      @map("line_order")
+  value      Decimal  @db.Decimal(24, 6)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  empresa    EmpresasIndustriasV2 @relation(fields: [ticker], references: [tickerBloomberg], onDelete: Restrict)
+
+  @@unique([ticker, periodType, year, quarter, section, line])
+  @@index([ticker, periodEnd])
+  @@map("bank_ficha_statements")
+}
+
+model BankFichaKpi {
+  id         Int      @id @default(autoincrement())
+  ticker     String   @db.VarChar(100)
+  currency   String   @db.VarChar(10)
+  fx         Decimal  @db.Decimal(18, 6)
+  periodType String   @map("period_type") @db.VarChar(1)
+  year       Int
+  quarter    Int
+  periodEnd  DateTime @map("period_end") @db.Date
+  section    String   @db.VarChar(255)                     // Subtítulo del bloque KPIs
+  kpi        String   @db.VarChar(255)
+  kpiOrder   Int      @map("kpi_order")
+  value      Decimal  @db.Decimal(24, 6)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  empresa    EmpresasIndustriasV2 @relation(fields: [ticker], references: [tickerBloomberg], onDelete: Restrict)
+
+  @@unique([ticker, periodType, year, quarter, section, kpi])
+  @@index([ticker, periodEnd])
+  @@map("bank_ficha_kpis")
 }
 
 // Comentarios del analista sobre la "Last Ficha" de una compañía (Chile → Last Ficha).

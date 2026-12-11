@@ -67,7 +67,7 @@ export interface SsV1Company {
 
   /**
    * De dónde salieron los fundamentales del período n:
-   *   "ficha" = ficha_statements
+   *   "ficha" = ficha_statements (bancos: bank_ficha_statements)
    *   "none"  = la compañía no tiene ficha de ese trimestre → fundamentales vacíos
    * (stock_selection_v1, la fuente "legacy", se eliminó en la limpieza de la BDD.)
    */

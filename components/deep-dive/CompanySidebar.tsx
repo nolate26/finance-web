@@ -5,10 +5,11 @@ import { Search, Calculator, TrendingUp, FileText, StickyNote, type LucideIcon }
 import type { CompanyListItem } from "@/app/api/companies/list/route";
 import { FONT_SECONDARY, PATRIA } from "@/lib/patriaTheme";
 
-type CoverageKey = keyof CompanyListItem["coverage"];
+export type CoverageKey = keyof CompanyListItem["coverage"];
 
 // Mismo orden que las pestañas del deep-dive, así el ícono N corresponde a la pestaña N.
-const COVERAGE: { key: CoverageKey; label: string; short: string; Icon: LucideIcon }[] = [
+// Lo usan también el buscador del navbar (CompanySearchButton).
+export const COVERAGE: { key: CoverageKey; label: string; short: string; Icon: LucideIcon }[] = [
   { key: "model",     label: "Analyst Models",      short: "Model",   Icon: Calculator },
   { key: "consensus", label: "Consensus Estimates", short: "Cons.",   Icon: TrendingUp },
   { key: "reports",   label: "Related Reports",     short: "Reports", Icon: FileText   },
@@ -20,11 +21,11 @@ const COVERAGE: { key: CoverageKey; label: string; short: string; Icon: LucideIc
  * misma posición (apagados si no hay datos) para que la columna se lea de un
  * vistazo al recorrer la lista, en vez de íconos que bailan de lugar.
  */
-function CoverageIcons({ coverage, active }: { coverage: CompanyListItem["coverage"]; active: boolean }) {
+export function CoverageIcons({ coverage, active }: { coverage: CompanyListItem["coverage"]; active: boolean }) {
   const has = COVERAGE.filter((c) => coverage[c.key]).map((c) => c.label);
   return (
     <span
-      title={has.length ? has.join(" · ") : "Sin datos en ninguna pestaña"}
+      title={has.length ? has.join(" · ") : "No data in any tab"}
       style={{ display: "inline-flex", gap: 3, flexShrink: 0, marginLeft: "auto" }}
     >
       {COVERAGE.map(({ key, label, Icon }) => {
@@ -32,7 +33,7 @@ function CoverageIcons({ coverage, active }: { coverage: CompanyListItem["covera
         return (
           <span
             key={key}
-            aria-label={`${label}: ${on ? "sí" : "no"}`}
+            aria-label={`${label}: ${on ? "yes" : "no"}`}
             style={{
               display: "inline-flex", alignItems: "center", justifyContent: "center",
               width: 15, height: 15, borderRadius: 4,
@@ -151,7 +152,7 @@ export default function CompanySidebar({ companies, universe = [], selectedTicke
                 type="button"
                 onClick={() => toggleRequired(key)}
                 aria-pressed={on}
-                title={on ? `Quitar filtro: ${label}` : `Mostrar sólo empresas con ${label}`}
+                title={on ? `Remove filter: ${label}` : `Show only companies with ${label}`}
                 style={{
                   display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
                   padding: "4px 0 3px", borderRadius: 5, cursor: "pointer",
