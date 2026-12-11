@@ -68,7 +68,7 @@ export default function FichasAdminPanel() {
       <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "8px 12px", background: PATRIA.darkBlue, color: "#fff", flexWrap: "wrap" }}>
         <FileSpreadsheet size={14} />
         <span style={{ fontSize: 12.5, fontWeight: 700, letterSpacing: "0.02em" }}>Fichas cargadas</span>
-        <span style={{ fontSize: 10.5, opacity: 0.7 }}>lo que subió la macro “Send Ficha”, por ticker · borrar un ticker mal subido</span>
+        <span style={{ fontSize: 10.5, opacity: 0.7 }}>lo que subieron las macros “Send Ficha” (empresas y bancos), por ticker · borrar una ficha mal subida</span>
       </div>
 
       {/* Controles */}
@@ -123,7 +123,7 @@ export default function FichasAdminPanel() {
                 const st = STATUS[r.status];
                 const Icon = st.icon;
                 return (
-                  <tr key={r.ticker} style={{ background: i % 2 ? SURFACE : "#fff" }}>
+                  <tr key={`${r.kind}|${r.ticker}`} style={{ background: i % 2 ? SURFACE : "#fff" }}>
                     <td style={{ ...td, textAlign: "center" }}>
                       <span title={r.issues.join("\n") || "Sin problemas"} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 999, fontSize: 10.5, fontWeight: 700, color: st.color, background: st.bg }}>
                         <Icon size={11} /> {st.label}
@@ -131,6 +131,9 @@ export default function FichasAdminPanel() {
                     </td>
                     <td style={{ ...td, fontWeight: 700, color: PATRIA.kingBlue, whiteSpace: "nowrap" }}>
                       {r.ticker}
+                      <span title={r.kind === "bank" ? "Ficha de banco (macro SubirFichaBanco)" : "Ficha de empresa (macro SubirFicha)"} style={r.kind === "bank" ? bankTag : coTag}>
+                        {r.kind === "bank" ? "BANK" : "CORP"}
+                      </span>
                       {/* En teléfono los datos de las columnas ocultas van bajo el ticker. */}
                       <div className="phone-only" style={{ fontWeight: 400, fontSize: 11, color: TEXT2, whiteSpace: "normal" }}>
                         {r.name ?? "No está en la maestra"}
@@ -185,11 +188,12 @@ function DeleteModal({ row, onClose, onDeleted }: { row: FichaAdminRow; onClose:
   const ok = typed.trim() === row.ticker;
   const run = async () => {
     setBusy(true); setErr(null);
-    const res = await fetch(`/api/admin/fichas?ticker=${encodeURIComponent(row.ticker)}`, { method: "DELETE" }).catch(() => null);
+    const kindQ = row.kind === "bank" ? "&kind=bank" : "";
+    const res = await fetch(`/api/admin/fichas?ticker=${encodeURIComponent(row.ticker)}${kindQ}`, { method: "DELETE" }).catch(() => null);
     const d = res ? await res.json().catch(() => ({})) : {};
     setBusy(false);
     if (!res?.ok) { setErr(d.error ?? "No se pudo borrar"); return; }
-    onDeleted(`Se borró ${row.ticker}: ${d.statements} líneas, ${d.kpis} KPIs y ${d.comments} comentarios.`);
+    onDeleted(`Se borró la ficha de ${row.kind === "bank" ? "banco" : "empresa"} de ${row.ticker}: ${d.statements} líneas, ${d.kpis} KPIs y ${d.comments} comentarios.`);
   };
   return (
     <div className="modal-overlay" onClick={(e) => { if (!busy && e.target === e.currentTarget) onClose(); }}
@@ -201,11 +205,11 @@ function DeleteModal({ row, onClose, onDeleted }: { row: FichaAdminRow; onClose:
           <button onClick={onClose} disabled={busy} aria-label="Cerrar" style={{ background: "transparent", border: "none", color: "#fff", cursor: "pointer" }}><X size={16} /></button>
         </div>
         <div style={{ padding: 14, fontSize: 12.5, color: TEXT1, lineHeight: 1.5 }}>
-          Se borra <b>todo</b> lo cargado con <b style={{ color: PATRIA.kingBlue }}>{row.ticker}</b>{row.name ? ` (${row.name})` : ""}:
+          Se borra <b>toda</b> la ficha de <b>{row.kind === "bank" ? "banco" : "empresa"}</b> de <b style={{ color: PATRIA.kingBlue }}>{row.ticker}</b>{row.name ? ` (${row.name})` : ""}:
           <ul style={{ margin: "6px 0 10px 18px", padding: 0 }}>
             <li>{row.statements.toLocaleString("en-US")} valores de estados financieros</li>
             <li>{row.kpis.toLocaleString("en-US")} valores de KPIs</li>
-            <li>{row.comments} comentarios de Last Ficha</li>
+            <li>{row.comments} comentarios de Last Ficha{row.comments === 0 && row.issues.some((x) => x.startsWith("También está cargada")) ? " (se conservan: siguen con la otra ficha)" : ""}</li>
           </ul>
           No se puede deshacer; para recuperarla hay que volver a subirla con la macro. Escribí el ticker para confirmar:
           <input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={row.ticker}
@@ -225,6 +229,11 @@ function DeleteModal({ row, onClose, onDeleted }: { row: FichaAdminRow; onClose:
   );
 }
 
+const coTag: React.CSSProperties = {
+  marginLeft: 6, fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", borderRadius: 3, padding: "1px 5px",
+  color: TEXT.label, background: "rgba(13,13,56,0.06)", verticalAlign: "middle",
+};
+const bankTag: React.CSSProperties = { ...coTag, color: PATRIA.kingBlue, background: "rgba(32,68,220,0.10)" };
 const th: React.CSSProperties = {
   background: SURFACE, color: PATRIA.kingBlue, fontWeight: 700, fontSize: 10, textTransform: "uppercase",
   letterSpacing: "0.05em", padding: "7px 10px", textAlign: "center", whiteSpace: "nowrap", borderBottom: `2px solid ${PATRIA.darkBlue}`,
