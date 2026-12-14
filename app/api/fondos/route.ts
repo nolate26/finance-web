@@ -85,7 +85,9 @@ type IndustryMaps = {
 };
 
 async function loadIndustryMaps(): Promise<IndustryMaps> {
-  const rows = await prisma.empresasIndustriasV2.findMany();
+  const rows = await prisma.empresasIndustriasV2.findMany({
+    select: { tickerBloomberg: true, nombreLatam: true, nombreChile: true, industriaGics: true, industriaChile: true },
+  });
 
   const chileByChile = new Map<string, string>();
   const chileByLatam = new Map<string, string>();
@@ -138,11 +140,13 @@ export async function GET(request: Request) {
 
     // ── List available funds (distinct fund_name + report_date) ─────────────
     if (!fondoId) {
-      const distinct = await prisma.fundPortfolioWeight.findMany({
-        select: { fundName: true, reportDate: true },
-        distinct: ["fundName", "reportDate"],
-        orderBy: [{ fundName: "asc" }, { reportDate: "asc" }],
-      });
+      // DISTINCT en SQL (sale del prefijo de la PK): el `distinct` de Prisma traía las
+      // ~41k filas de la tabla para deduplicarlas en Node.
+      const distinct = await prisma.$queryRaw<{ fundName: string; reportDate: Date }[]>`
+        SELECT DISTINCT fund_name AS "fundName", report_date AS "reportDate"
+        FROM fund_portfolio_weights
+        ORDER BY 1, 2
+      `;
 
       const fondos: FondoMeta[] = distinct.map((r) => {
         const name = r.fundName;
@@ -198,12 +202,12 @@ export async function GET(request: Request) {
       const { chileByChile, chileByLatam, latamMap, byTicker } = await loadIndustryMaps();
 
       // ── Find closest prior snapshots for delta calculations ──────────────
-      const allDatesForFund = await prisma.fundPortfolioWeight.findMany({
-        where: { fundName, reportDate: { lt: reportDate } },
-        select: { reportDate: true },
-        distinct: ["reportDate"],
-        orderBy: { reportDate: "desc" },
-      });
+      const allDatesForFund = await prisma.$queryRaw<{ reportDate: Date }[]>`
+        SELECT DISTINCT report_date AS "reportDate"
+        FROM fund_portfolio_weights
+        WHERE fund_name = ${fundName} AND report_date < ${date}::date
+        ORDER BY 1 DESC
+      `;
 
       const findClosestDate = (daysAgo: number): Date | null => {
         const target = reportDate.getTime() - daysAgo * 86400000;

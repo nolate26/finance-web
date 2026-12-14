@@ -18,7 +18,6 @@ interface ResearchRecord {
   title:          string | null;
   subject:        string | null;
   from:           string | null;
-  html:           string;
   industry:       string;
   targetPrice:    number | null;
   recommendation: string | null;
@@ -193,7 +192,19 @@ function DetailModal({
   const rec = cleanRec(record.recommendation);
   // Solo el <body> del correo: el <style> de Word se descarta y las viñetas
   // las pone `.research-html` (globals.css).
-  const bodyHtml = useMemo(() => prepareResearchHtml(record.html), [record.html]);
+  // El feed no trae el html (pesaba ~18 MB): se pide al abrir la nota.
+  const [rawHtml,  setRawHtml]  = useState<string | null>(null);
+  const [htmlErr,  setHtmlErr]  = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setRawHtml(null); setHtmlErr(false);
+    fetch(`/api/research/${record.id}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d: { html?: string }) => { if (alive) setRawHtml(d.html ?? ""); })
+      .catch(() => { if (alive) setHtmlErr(true); });
+    return () => { alive = false; };
+  }, [record.id]);
+  const bodyHtml = useMemo(() => (rawHtml == null ? "" : prepareResearchHtml(rawHtml)), [rawHtml]);
 
   // ── Admin edit state ──────────────────────────────────────────────────────
   const [editing, setEditing] = useState(false);
@@ -407,6 +418,8 @@ function DetailModal({
               <>
                 <button
                   onClick={() => { setEditing(true); setErr(null); }}
+                  // Sin el cuerpo cargado, guardar mandaría un html vacío y borraría la nota.
+                  disabled={rawHtml == null}
                   title="Editar / mover esta nota"
                   style={{
                     display: "flex", alignItems: "center", gap: 5, height: 34, padding: "0 12px",
@@ -543,6 +556,13 @@ function DetailModal({
           {editing && (
             <div className="research-reader" style={{ maxWidth: 760, margin: "0 auto", padding: "14px 40px 0", display: "flex", alignItems: "center", gap: 6, fontSize: 11, fontWeight: 600, color: "#2044DC" }}>
               <Pencil size={12} /> Contenido editable — escribe directamente sobre el texto de la nota.
+            </div>
+          )}
+          {rawHtml == null && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: 48, fontSize: 13, color: "rgba(13,13,56,0.62)" }}>
+              {htmlErr
+                ? "No se pudo cargar el contenido de la nota."
+                : <><Loader2 size={16} style={{ animation: "spin 0.8s linear infinite" }} /> Cargando nota…</>}
             </div>
           )}
           <div

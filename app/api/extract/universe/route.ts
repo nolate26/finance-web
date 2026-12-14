@@ -54,7 +54,8 @@ export async function GET() {
       // Rango de años por ticker (sobre TODOS los snapshots: el último siempre está incluido).
       prisma.modelFinancials.groupBy({ by: ["ticker"], _min: { year: true }, _max: { year: true } }),
       prisma.bankFinancials.groupBy({ by: ["ticker"], _min: { year: true }, _max: { year: true } }),
-      prisma.consensusEstimate.findMany({ distinct: ["period"], select: { period: true } }),
+      // DISTINCT en SQL: el `distinct` de Prisma traía las ~64k filas para deduplicar en Node.
+      prisma.$queryRaw<{ period: string }[]>`SELECT DISTINCT period FROM consensus_estimates`,
     ]);
 
     const companySet  = new Set(companyHeaders.map((h) => normTicker(h.ticker)));

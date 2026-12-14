@@ -28,15 +28,15 @@ export async function GET(req: NextRequest) {
       orderBy: { tickerBloomberg: "asc" },
     });
 
-    // Se resuelve con un distinct sobre valuation_history y un filtro en memoria:
+    // Se resuelve con un DISTINCT sobre valuation_history y un filtro en memoria:
     // son ~400 tickers, mucho más barato que un join contra el maestro (que además
-    // repite nombre_latam y haría fan-out).
+    // repite nombre_latam y haría fan-out). En SQL y no con `distinct` de Prisma: ése
+    // trae las ~212k filas y deduplica en Node (tardaba ~9 s).
     let allowed: Set<string> | null = null;
     if (withValuation) {
-      const withData = await prisma.valuationHistory.findMany({
-        select:   { ticker: true },
-        distinct: ["ticker"],
-      });
+      const withData = await prisma.$queryRaw<{ ticker: string }[]>`
+        SELECT DISTINCT ticker FROM valuation_history
+      `;
       allowed = new Set(withData.map((r) => r.ticker));
     }
 

@@ -67,8 +67,10 @@ export async function GET(request: NextRequest) {
   const withPrices = request.nextUrl.searchParams.get("withPrices") === "true";
 
   try {
+    // Las 5 consultas son independientes: van en paralelo (antes, una tras otra).
+    const [companyRows, seriesRows, consRows, [{ asof }], ndRows] = await Promise.all([
     // ── 1. Universo chileno + GICS + ticker Yahoo de la maestra ───────────────
-    const companyRows = await prisma.$queryRawUnsafe<CompanyRow[]>(`
+    prisma.$queryRawUnsafe<CompanyRow[]>(`
       SELECT e.ticker_bloomberg AS ticker,
              COALESCE(NULLIF(e.nombre_chile, ''), e.nombre_latam) AS name,
              NULLIF(e.nombre_chile, '') AS chile,
@@ -80,23 +82,23 @@ export async function GET(request: NextRequest) {
       WHERE ${CHILE_FILTER}
         AND e.ticker_bloomberg IS NOT NULL AND e.ticker_bloomberg <> ''
       ORDER BY name ASC
-    `);
+    `),
 
     // ── 2. Series de múltiplos (peFwd, evEbitdaFwd) ───────────────────────────
     // Join por igualdad directa: los tickers están canónicos en la base, así que
     // usa valuation_history_pkey en vez de escanear las 193k filas.
-    const seriesRows = await prisma.$queryRawUnsafe<SeriesRow[]>(`
+    prisma.$queryRawUnsafe<SeriesRow[]>(`
       SELECT v.ticker AS tk, v."peFwd" AS pe, v."evEbitdaFwd" AS ev
       FROM valuation_history v
       JOIN empresas_industrias_v2 e ON e.ticker_bloomberg = v.ticker
       WHERE ${CHILE_FILTER}
-    `);
+    `),
 
     // ── 3. Consenso NET_INCOME / EBITDA del año en curso (latest) ─────────────
     // period >= año de hoy: sin ese filtro "ORDER BY period ASC" tomaba el año MÁS VIEJO
     // cargado, y desde enero se habría quedado con el del año que terminó (congelado).
     // Si la empresa no tiene el año en curso, cae al siguiente disponible.
-    const consRows = await prisma.$queryRawUnsafe<ConsRow[]>(`
+    prisma.$queryRawUnsafe<ConsRow[]>(`
       SELECT DISTINCT ON (ce.ticker, ce.metric)
              ce.ticker AS tk, ce.metric AS metric, ce.value AS value
       FROM consensus_estimates ce
@@ -104,21 +106,23 @@ export async function GET(request: NextRequest) {
       WHERE ce.metric IN ('NET_INCOME', 'EBITDA') AND ${CHILE_FILTER}
         AND ce.period ~ '^[0-9]{4}$' AND ce.period >= to_char(CURRENT_DATE, 'YYYY')
       ORDER BY ce.ticker, ce.metric, ce.period ASC, ce.date DESC
-    `);
-    const [{ asof }] = await prisma.$queryRawUnsafe<{ asof: Date | null }[]>(
+    `),
+    // Etiqueta del viernes de la última semana cargada: puede ser futura (semana en curso).
+    prisma.$queryRawUnsafe<{ asof: Date | null }[]>(
       `SELECT MAX(date) AS asof FROM valuation_history`,
-    );
+    ),
 
     // ── 4. Deuda neta: último balance de la ficha de cada ticker ──────────────
     // Es un saldo, así que vale el período más reciente de cualquier tipo; a igual fecha se
     // prefiere la fila trimestral ("Q"). Montos en MILLONES de la moneda reportada.
-    const ndRows = await prisma.$queryRawUnsafe<NdRow[]>(`
+    prisma.$queryRawUnsafe<NdRow[]>(`
       SELECT DISTINCT ON (f.ticker)
              f.ticker AS tk, f.currency, f.fx::float AS fx, f.year, f.quarter, f.value::float AS value
       FROM ficha_statements f
       WHERE f.section = 'Balance Sheet' AND f.line = 'Total Net Debt'
       ORDER BY f.ticker, f.period_end DESC, (f.period_type = 'Q') DESC
-    `);
+    `),
+    ]);
 
     // ── Agrupación por ticker (ya canónico en ambos lados) ───────────────────
     const peByTk = new Map<string, (number | null)[]>();

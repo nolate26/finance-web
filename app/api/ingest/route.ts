@@ -6,6 +6,7 @@ import { AGG_TICKER_LIST } from '@/lib/ssReturnTickers';
 import { notify } from '@/lib/notify';
 import { previousHeader } from '@/lib/modelRevision';
 import { missingFromMaster, masterMissingMessage } from '@/lib/masterTickers';
+import { invalidateServerCache } from '@/lib/serverCache';
 // ❌ ELIMINADO: import { table } from 'console'; (Esto rompe la API en producción)
 
 // createMany necesita que todas las filas tengan el mismo set de claves:
@@ -247,7 +248,18 @@ const RETIRED_TABLES: Record<string, string> = {
   TotalReturnIndex:       'total_return_index se eliminó: los retornos salen de TickerReturnSnapshot (también el deep-dive).',
 };
 
+// Toda carga invalida la caché de lecturas caras (lib/serverCache): /api/commodities,
+// /api/economia. Se vacía DESPUÉS de escribir para que una visita concurrente no vuelva
+// a cachear la foto vieja.
 export async function POST(request: Request) {
+  try {
+    return await ingest(request);
+  } finally {
+    invalidateServerCache();
+  }
+}
+
+async function ingest(request: Request) {
   // Declaramos la variable afuera para que sobreviva si ocurre un error
   let tableName = 'Desconocida';
 

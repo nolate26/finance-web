@@ -80,7 +80,8 @@ export async function POST(request: Request) {
 
   try {
     // Años con consenso cargado (hoy 2026/2027). Si el cliente no pide años, van todos.
-    const periodRows = await prisma.consensusEstimate.findMany({ distinct: ["period"], select: { period: true } });
+    // DISTINCT en SQL: el `distinct` de Prisma traía las ~64k filas para deduplicar en Node.
+    const periodRows = await prisma.$queryRaw<{ period: string }[]>`SELECT DISTINCT period FROM consensus_estimates`;
     const availableYears = periodRows.map((p) => Number(p.period)).filter(Number.isInteger).sort((a, b) => a - b);
     const years = (Array.isArray(body.years) && body.years.length
       ? body.years.filter((y) => availableYears.includes(y))

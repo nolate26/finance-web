@@ -8,6 +8,26 @@ import { deleteResearchImages } from "@/lib/researchImages";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+// ── GET — cuerpo HTML de una nota ────────────────────────────────────────────────
+// El feed /api/research no trae el html (556 notas ≈ 18 MB); el modal lo pide aquí
+// al abrir la nota. Sin caché: un PATCH del admin tiene que verse al reabrirla.
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId)) {
+    return NextResponse.json({ error: "id inválido" }, { status: 400 });
+  }
+  const row = await prisma.emailResearch.findUnique({
+    where:  { id: numericId },
+    select: { html: true },
+  });
+  if (!row) return NextResponse.json({ error: "Nota no encontrada" }, { status: 404 });
+  return NextResponse.json({ html: row.html });
+}
+
 // ── PATCH — editar / mover una nota de research (solo admin) ─────────────────────
 // "Mover" = cambiar `company` (reasigna la empresa) o `category` (reagrupa).
 // "Dismiss" = `dismissed: true`, la nota deja de colgar de una compañía y pasa a ser

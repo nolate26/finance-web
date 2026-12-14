@@ -177,14 +177,16 @@ export async function GET() {
         : Promise.resolve([] as { ticker: string; year: number; revenue: number | null; controllingNetIncome: number | null; sharePrice: number | null; shares: number | null; marketCap: number | null }[]),
       // Consensus para los 2 FY; el ticker se matchea case-insensitive en JS (abajo) porque
       // consensus_estimates trae casing distinto a model_headers / empresas_industrias_v2.
-      prisma.consensusEstimate.findMany({
-        where: {
-          metric: { in: ["NET_INCOME", "EBITDA", "REVENUE"] },
-          period: { in: [String(year1FY), String(year2FY)] },
-        },
-        orderBy: { date: "desc" },
-        select:  { ticker: true, metric: true, period: true, value: true },
-      }),
+      // DISTINCT ON deja sólo el último valor por (ticker, metric, period): antes se traían
+      // las ~65k filas de historia para usar ~2k. Se re-ordena por fecha desc para que el
+      // "primero gana" de abajo siga eligiendo el más nuevo entre variantes de casing.
+      prisma.$queryRaw<{ ticker: string; metric: string; period: string; value: number; date: Date }[]>`
+        SELECT DISTINCT ON (ticker, metric, period) ticker, metric, period, value, date
+        FROM consensus_estimates
+        WHERE metric IN ('NET_INCOME', 'EBITDA', 'REVENUE')
+          AND period IN (${String(year1FY)}, ${String(year2FY)})
+        ORDER BY ticker, metric, period, date DESC
+      `.then((rows) => rows.sort((a, b) => b.date.getTime() - a.date.getTime())),
       // País (country_risk) e industria (industria_gics) por ticker Bloomberg.
       prisma.empresasIndustriasV2.findMany({
         select: { tickerBloomberg: true, countryRisk: true, industriaGics: true },

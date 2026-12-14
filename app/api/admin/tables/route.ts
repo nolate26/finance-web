@@ -7,6 +7,7 @@ import {
 } from "@/lib/adminTables";
 import { normalizeTicker } from "@/lib/issuer";
 import { isFkViolation } from "@/lib/masterTickers";
+import { invalidateServerCache } from "@/lib/serverCache";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -135,6 +136,7 @@ export async function PATCH(request: NextRequest) {
     const before = await getRow(meta, body.key);
     if (!before) return fail("La fila ya no existe (¿la cambió o borró alguien más?)", 404);
     const after = await updateRow(meta, body.key, changes);
+    invalidateServerCache();
     // Si se editó la PK, la fila nueva se identifica con los valores nuevos.
     const newKey = after ? Object.fromEntries(meta.pk.map((k) => [k, after[k]])) : body.key;
     await log(meta, newKey, "update", before, after);
@@ -164,6 +166,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const row = await insertRow(meta, values);
+    invalidateServerCache();
     if (row) await log(meta, Object.fromEntries(meta.pk.map((k) => [k, row[k]])), "create", null, row);
     return NextResponse.json({ row });
   } catch (err) {
@@ -183,6 +186,7 @@ export async function DELETE(request: NextRequest) {
     const before = await getRow(meta, body.key);
     if (!before) return NextResponse.json({ ok: true });
     await deleteRow(meta, body.key);
+    invalidateServerCache();
     // Se registran TODOS los valores: es lo único que permite recrear la fila.
     await log(meta, body.key, "delete", before, null);
     return NextResponse.json({ ok: true });

@@ -12,7 +12,7 @@ interface RawRow {
   title:          string | null;
   subject:        string | null;
   from:           string | null;
-  html:           string;
+  html?:          string;
   targetPrice:    number | null;
   recommendation: string | null;
   dismissed:      boolean;
@@ -43,9 +43,11 @@ export async function GET(request: NextRequest) {
           WHERE company = ${ticker} AND dismissed_at IS NULL
           ORDER BY date DESC, id DESC
         `
+      // Feed completo SIN html: son ~18 MB para 556 notas y la lista sólo muestra
+      // metadatos. El cuerpo se pide al abrir la nota (GET /api/research/[id]).
       : await prisma.$queryRaw<RawRow[]>`
           SELECT id, company, date, category, title, subject, "from",
-                 html, target_price AS "targetPrice", recommendation,
+                 target_price AS "targetPrice", recommendation,
                  dismissed_at IS NOT NULL AS "dismissed"
           FROM email_research
           ORDER BY date DESC, id DESC

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { cached, HOUR } from "@/lib/serverCache";
 
 // ── Commodity group taxonomy ──────────────────────────────────────────────────
 // Mapa EXPLÍCITO nombre exacto (CommodityHistorico.commodity) → grupo. Una serie que no
@@ -134,11 +135,25 @@ function forwardFill(arr: (number | null)[]): (number | null)[] {
 
 // ── GET /api/commodities ──────────────────────────────────────────────────────
 
+// Leer y pivotear las ~83k filas de CommodityHistorico tomaba varios segundos por visita.
+// La respuesta sólo cambia al ingerir, así que se cachea en memoria y /api/ingest la
+// invalida (lib/serverCache).
 export async function GET() {
   try {
+    return NextResponse.json(await cached("commodities", 6 * HOUR, buildCommodities));
+  } catch (error) {
+    console.error("Commodities API error:", error);
+    return NextResponse.json({ error: "Failed to load commodities data" }, { status: 500 });
+  }
+}
+
+async function buildCommodities() {
     // ── Round 1: fetch all independent data in parallel ───────────────────
     const [histRows, latestForecast] = await Promise.all([
-      prisma.commodityHistorico.findMany({ orderBy: { date: "asc" } }),
+      prisma.commodityHistorico.findMany({
+        select:  { date: true, commodity: true, precio: true },
+        orderBy: { date: "asc" },
+      }),
       prisma.commodityForecasts.findFirst({
         orderBy: { snapshotDate: "desc" },
         select: { snapshotDate: true },
@@ -316,9 +331,5 @@ export async function GET() {
       ...data,
     }));
 
-    return NextResponse.json({ historical: { meta: histMeta, series }, projections });
-  } catch (error) {
-    console.error("Commodities API error:", error);
-    return NextResponse.json({ error: "Failed to load commodities data" }, { status: 500 });
-  }
+    return { historical: { meta: histMeta, series }, projections };
 }

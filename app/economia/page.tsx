@@ -2,7 +2,7 @@
 
 import { PATRIA, FONT_PRIMARY, FONT_SECONDARY, SLOT_COLORS } from "@/lib/patriaTheme";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ValuationTable from "@/components/economia/ValuationTable";
 import PerformanceTable from "@/components/economia/PerformanceTable";
 import PEHistoryChart from "@/components/economia/PEHistoryChart";
@@ -11,11 +11,12 @@ import CommoditiesPanel from "@/components/economia/CommoditiesPanel";
 import { Calendar } from "lucide-react";
 import ExportButtons from "@/components/ExportButtons";
 import type { PeSummaryRow } from "@/lib/marketIndices";
+import { peHistoryToRows, type PeHistoryColumnar } from "@/lib/peHistory";
 
 interface EconomiaData {
   resumenPE: PeSummaryRow[];
   tablaMaestra: Record<string, unknown>[];
-  allHistoriaPE: Record<string, unknown>[];
+  historiaPE: PeHistoryColumnar;
   updateDate: string | null;
 }
 
@@ -65,20 +66,44 @@ export default function EconomiaPage() {
 
   const [view, setView] = useState<View>("valuations");
 
+  // Macro y commodities cargan en paralelo pero NO bloquean la vista por defecto
+  // (Valuations): antes la página esperaba a las tres APIs, y commodities era la lenta.
+  const [macroLoading, setMacroLoading] = useState(true);
+  const [commLoading,  setCommLoading]  = useState(true);
+
   useEffect(() => {
-    Promise.all([
-      fetch("/api/economia").then((r) => r.json()),
-      fetch("/api/macro").then((r) => r.json()),
-      fetch("/api/commodities").then((r) => r.json()),
-    ])
-      .then(([econ, macro, comm]) => {
-        setData(econ as EconomiaData);
-        setMacroData(macro as MacroData);
-        setCommoditiesData(comm as CommoditiesData);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
+    fetch("/api/economia")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((econ) => setData(econ as EconomiaData | null))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+    fetch("/api/macro")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((macro) => setMacroData(macro as MacroData | null))
+      .catch(() => {})
+      .finally(() => setMacroLoading(false));
+    fetch("/api/commodities")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((comm) => setCommoditiesData(comm as CommoditiesData | null))
+      .catch(() => {})
+      .finally(() => setCommLoading(false));
   }, []);
+
+  // La API manda la historia en columnas (liviano); el gráfico y el export usan filas.
+  const allHistoriaPE = useMemo(
+    () => (data?.historiaPE ? peHistoryToRows(data.historiaPE) : []),
+    [data],
+  );
+
+  const sectionLoading = (
+    <div className="flex items-center justify-center h-48 gap-3">
+      <div
+        className="w-6 h-6 rounded-full border-2 animate-spin"
+        style={{ borderColor: "rgba(32,68,220,0.15)", borderTopColor: "#2044DC" }}
+      />
+      <p className="text-sm" style={{ color: "rgba(13,13,56,0.62)" }}>Loading…</p>
+    </div>
+  );
 
   if (loading) {
     return (
@@ -177,7 +202,7 @@ export default function EconomiaPage() {
                 const summaryRows = data.resumenPE
                   .filter((r) => !r.legacy)
                   .map((r) => [r.Index, r["Today (P/E)"] ?? null, r.avg ?? null, r.stdDev ?? null, r.discount ?? null, r.since ?? null]);
-                const hist = data.allHistoriaPE as Record<string, unknown>[];
+                const hist = allHistoriaPE;
                 const indices = Object.keys(hist[0] ?? {}).filter((k) => k !== "date");
                 const histRows = hist.map((r) => [String(r.date), ...indices.map((idx) => (r[idx] as number | null) ?? null)]);
                 return [
@@ -206,14 +231,14 @@ export default function EconomiaPage() {
               {/* Chart 1 — controlled by table click */}
               <PEHistoryChart
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                allHistory={data.allHistoriaPE as any}
+                allHistory={allHistoriaPE as any}
                 selectedIndex={selectedIndices[0]}
                 accentColor={SLOT_COLORS[0]}
               />
               {/* Chart 2 — prominent dropdown selector */}
               <PEHistoryChart
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                allHistory={data.allHistoriaPE as any}
+                allHistory={allHistoriaPE as any}
                 selectedIndex={selectedIndices[1]}
                 availableIndices={allIndices}
                 onIndexChange={(idx) =>
@@ -247,7 +272,8 @@ export default function EconomiaPage() {
           tenYearHistory={macroData.tenYearHistory as any}
         />
       )}
-      {view === "macro" && !macroData && (
+      {view === "macro" && !macroData && macroLoading && sectionLoading}
+      {view === "macro" && !macroData && !macroLoading && (
         <div className="flex items-center justify-center h-48">
           <p style={{ color: "rgba(13,13,56,0.62)" }}>Macro data unavailable</p>
         </div>
@@ -277,7 +303,8 @@ export default function EconomiaPage() {
         />
         </>
       )}
-      {view === "commodities" && !commoditiesData && (
+      {view === "commodities" && !commoditiesData && commLoading && sectionLoading}
+      {view === "commodities" && !commoditiesData && !commLoading && (
         <div className="flex items-center justify-center h-48">
           <p style={{ color: "rgba(13,13,56,0.62)" }}>Commodities data unavailable</p>
         </div>

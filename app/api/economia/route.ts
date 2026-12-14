@@ -1,47 +1,62 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { computePeSummary } from '@/lib/marketIndices';
+import { cached, HOUR } from '@/lib/serverCache';
+import type { PeHistoryColumnar } from '@/lib/peHistory';
 
 // ---------------------------------------------------------------------------
-// Pivot helper: Long → Wide
-// Shared logic with /api/export — converts DB long-format rows to the wide
-// array of { date, col1, col2, ... } objects that the charts expect.
+// Pivot helper: Long → columnar
+// Antes viajaba "ancho": un objeto por fecha que repetía el nombre de TODOS los
+// índices (con null donde no había dato) → ~4 MB. En columnas, fechas y nombres
+// van una sola vez y cada índice es un arreglo alineado con `dates`. La página lo
+// vuelve a armar en filas (lib/peHistory.ts) para el gráfico y el export.
+// Valores redondeados a 4 decimales: el P/E se muestra con 2.
 // ---------------------------------------------------------------------------
 
-function pivotLongToWide(
+function pivotLongToColumnar(
   records: { date: Date; colKey: string; value: number | null }[]
-): Record<string, unknown>[] {
-  const colSet = new Set<string>();
-  for (const r of records) colSet.add(r.colKey);
-  const cols = Array.from(colSet);
-
-  const rowMap = new Map<string, Record<string, unknown>>();
-  for (const r of records) {
-    const dateStr = r.date.toISOString().slice(0, 10); // YYYY-MM-DD
-    if (!rowMap.has(dateStr)) {
-      const base: Record<string, unknown> = { date: dateStr };
-      for (const c of cols) base[c] = null;
-      rowMap.set(dateStr, base);
-    }
-    rowMap.get(dateStr)![r.colKey] = r.value;
+): PeHistoryColumnar {
+  const dates: string[] = [];
+  const dateIdx = new Map<string, number>();
+  for (const r of records) {                      // vienen ordenados por fecha asc
+    const d = r.date.toISOString().slice(0, 10);
+    if (!dateIdx.has(d)) { dateIdx.set(d, dates.length); dates.push(d); }
   }
-
-  return Array.from(rowMap.values());
+  const series: Record<string, (number | null)[]> = {};
+  for (const r of records) {
+    const col = (series[r.colKey] ??= new Array<number | null>(dates.length).fill(null));
+    col[dateIdx.get(r.date.toISOString().slice(0, 10))!] =
+      r.value == null || !Number.isFinite(r.value) ? null : Math.round(r.value * 1e4) / 1e4;
+  }
+  return { dates, series };
 }
 
 // ---------------------------------------------------------------------------
 // GET /api/economia
-// Returns:  { resumenPE, tablaMaestra, allHistoriaPE, updateDate }
+// Returns:  { resumenPE, tablaMaestra, historiaPE, updateDate }
 // ---------------------------------------------------------------------------
 
+// Las ~89k filas de PeHistorico se leían y pivoteaban en cada visita. Sólo cambian al
+// ingerir: se cachea en memoria y /api/ingest invalida (lib/serverCache).
 export async function GET() {
   try {
+    return NextResponse.json(await cached('economia', 6 * HOUR, buildEconomia));
+  } catch (error) {
+    console.error('Economía API error:', error);
+    return NextResponse.json({ error: 'Error loading economic data' }, { status: 500 });
+  }
+}
+
+async function buildEconomia() {
     // ── Round 1: fetch all independent data in parallel ────────────────────
     // (PE history full scan + latest snapshotDate for each snapshot table)
     // EquityCompsSnapshot se reemplaza entera en cada corrida (ver /api/ingest), pero se
     // sigue filtrando por la foto más reciente por si quedara más de una.
     const [peHistoricoRaw, latestCompsSnapshot] = await Promise.all([
-      prisma.peHistorico.findMany({ orderBy: { date: 'asc' } }),
+      prisma.peHistorico.findMany({
+        select:  { date: true, indice: true, peValue: true },
+        orderBy: { date: 'asc' },
+      }),
       prisma.equityCompsSnapshot.findFirst({
         orderBy: { snapshotDate: 'desc' },
         select: { snapshotDate: true },
@@ -55,10 +70,10 @@ export async function GET() {
         })
       : [];
 
-    // ── allHistoriaPE — Long → Wide pivot ─────────────────────────────────
-    // Shape: [{ date: "YYYY-MM-DD", "MSCI EM LatAm": 14.2, "IPSA (Chile)": 11.0, ... }]
-    // PEHistoryChart slices this client-side by selected period (1Y/3Y/5Y/10Y).
-    const allHistoriaPE = pivotLongToWide(
+    // ── historiaPE — Long → columnar ───────────────────────────────────────
+    // Shape: { dates: ["YYYY-MM-DD", …], series: { "MSCI EM LatAm": [14.2, …], … } }
+    // PEHistoryChart slices client-side by selected period (1Y/3Y/5Y/10Y).
+    const historiaPE = pivotLongToColumnar(
       peHistoricoRaw.map((r) => ({ date: r.date, colKey: r.indice, value: r.peValue }))
     );
 
@@ -98,14 +113,10 @@ export async function GET() {
       ? latestCompsSnapshot.snapshotDate.toISOString().replace('T', ' ').slice(0, 19)
       : null;
 
-    return NextResponse.json({
+    return {
       resumenPE,
       tablaMaestra,
-      allHistoriaPE,
+      historiaPE,
       updateDate,
-    });
-  } catch (error) {
-    console.error('Economía API error:', error);
-    return NextResponse.json({ error: 'Error loading economic data' }, { status: 500 });
-  }
+    };
 }
