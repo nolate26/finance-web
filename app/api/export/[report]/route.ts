@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { computePeSummary } from '@/lib/marketIndices';
 
 // ---------------------------------------------------------------------------
 // CSV utility
@@ -157,7 +158,16 @@ const REPORT_HANDLERS: Record<ReportKey, () => Promise<Record<string, unknown>[]
   'pe-historico': exportPeHistorico,
   'commodities-historico': exportCommoditiesHistorico,
   'macro-historico': exportMacroHistorico,
-  'pe-resumen': () => latestSnapshot(prisma.peSummarySnapshot as never),
+  // Calculado desde PeHistorico (PeSummarySnapshot quedó congelada en 2026-12).
+  'pe-resumen': async () => {
+    const rows = await prisma.peHistorico.findMany({ orderBy: { date: 'asc' } });
+    return computePeSummary(rows).map((r) => ({
+      index: r.Index, as_of: r.asOf, pe_today: r['Today (P/E)'], pe_avg_10y: r.avg,
+      pe_plus_1sd: r.avg != null && r.stdDev != null ? r.avg + r.stdDev : null,
+      pe_minus_1sd: r.avg != null && r.stdDev != null ? r.avg - r.stdDev : null,
+      discount_pct: r.discount, history_since: r.since,
+    }));
+  },
   'comps-maestra': () => latestSnapshot(prisma.equityCompsSnapshot as never),
   'macro-forecasts': () => latestSnapshot(prisma.macroForecasts as never),
   'commodities-proyecciones': () => latestSnapshot(prisma.commodityForecasts as never),

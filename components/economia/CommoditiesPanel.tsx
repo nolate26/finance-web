@@ -494,6 +494,10 @@ function HistoricalPanel({
 
 // ── Projections sub-panel ─────────────────────────────────────────────────────
 
+// "Lithium (USD/t)" mezcla productos en CommodityForecasts: spotCurrent y fwdCurve son
+// hidróxido de litio; analystForecast es carbonato. Se avisa en el encabezado del gráfico.
+const LITHIUM_NOTE = /^Lithium \(USD\/t\)$/;
+
 function ProjectionsPanel({ projections }: { projections: ProjEntry[] }) {
   const [selected, setSelected] = useState<string>(projections[0]?.name ?? "");
 
@@ -617,6 +621,11 @@ function ProjectionsPanel({ projections }: { projections: ProjEntry[] }) {
             <p className="text-xs mt-0.5 font-secondary" style={{ color: "rgba(255,255,255,0.72)" }}>
               Quarterly projections · Spot: <span className="font-secondary tabular-nums font-semibold" style={{ color: PATRIA.turquoise }}>{fmtNum(spotVal, spotDec)}</span>
             </p>
+            {LITHIUM_NOTE.test(selected) && (
+              <p className="text-[11px] mt-1 font-secondary" style={{ color: PATRIA.turquoise }}>
+                Spot y curva forward: hidróxido de litio · Analyst forecast: carbonato de litio
+              </p>
+            )}
           </div>
         </div>
         <div className="px-2 py-4 flex-1" style={{ minHeight: 280 }}>

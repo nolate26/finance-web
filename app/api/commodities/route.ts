@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
-// ── Commodity group taxonomy (unchanged from original) ────────────────────────
+// ── Commodity group taxonomy ──────────────────────────────────────────────────
+// Mapa EXPLÍCITO nombre exacto (CommodityHistorico.commodity) → grupo. Una serie que no
+// esté acá cae en "Otros" y se avisa en el log del servidor: hay que agregarla al mapa.
+// 2026-12: dadas de baja en Macro_to_db.py y borradas de la base — CRB Metals/Food
+// (CRB METL/FOOD Index), NBSK/BHK EU y CHINA, Salmon Miami.
 
 const GROUP_ORDER = [
   "Energy",
@@ -9,10 +13,27 @@ const GROUP_ORDER = [
   "Precious Metals",
   "Agriculture & Food",
   "Indices, Freight & Crypto",
+  "Otros",
 ] as const;
 type CommodityGroup = (typeof GROUP_ORDER)[number];
 
 const COMMODITY_GROUP_MAP: Record<string, CommodityGroup> = {
+  // Series que antes llegaban vacías y desde 2026-12 traen datos
+  "Steel China HRC (USD/t)": "Base Metals",
+  "Steel China Rebar (USD/t)": "Base Metals",
+  "Lithium Carbonate 99% (USD/t)": "Base Metals",
+  "Lithium Carbonate 99.5% (USD/t)": "Base Metals",
+  "Molybdenum (USD/lb)": "Base Metals",
+  "Copper Inventories (t)": "Base Metals",
+  "US Oil Rigs": "Energy",
+  "Germany Nat Gas (USD/MMBtu)": "Energy",
+  "Live Cattle (USc/lb)": "Agriculture & Food",
+  "Beef (USD/kg)": "Agriculture & Food",
+  "Pork Wholesale (USD/cwt)": "Agriculture & Food",
+  "Pork Belly (USD/kg)": "Agriculture & Food",
+  "Pork Body (USD/kg)": "Agriculture & Food",
+  "Pork Body BR (USD/kg)": "Agriculture & Food",
+
   // Energy
   "US Gasoline (USD/gal)": "Energy",
   "CIF ARA Coal (USD/t)": "Energy",
@@ -52,7 +73,6 @@ const COMMODITY_GROUP_MAP: Record<string, CommodityGroup> = {
   // Agriculture & Food
   "Corn (USc/bu)": "Agriculture & Food",
   "Cocoa (USD/t)": "Agriculture & Food",
-  "CRB Food": "Agriculture & Food",
   "Cotton N°2 (USc/lb)": "Agriculture & Food",
   "FAO Cereals": "Agriculture & Food",
   "FAO Dairy": "Agriculture & Food",
@@ -71,7 +91,6 @@ const COMMODITY_GROUP_MAP: Record<string, CommodityGroup> = {
   "Wheat (USc/bu)": "Agriculture & Food",
   // Indices, Freight & Crypto
   "Baltic Dry Index": "Indices, Freight & Crypto",
-  "CRB Metals": "Indices, Freight & Crypto",
   "CRB Commodity Index": "Indices, Freight & Crypto",
   "US Crude Inventories (kbbl)": "Indices, Freight & Crypto",
   "Shanghai Freight Index": "Indices, Freight & Crypto",
@@ -174,6 +193,7 @@ export async function GET() {
     const totalRows = dateList.length;
 
     // ── Compute per-commodity meta ─────────────────────────────────────────
+    const unmapped: string[] = [];
     const histMeta = commNames.map((name) => {
       const series = filled[name];
 
@@ -220,13 +240,22 @@ export async function GET() {
       // Commodity name may contain a ticker bracket if Python preserved it
       const { name: cleanName, ticker } = parseName(name);
 
-      const group: CommodityGroup =
-        COMMODITY_GROUP_MAP[cleanName] ??
-        COMMODITY_GROUP_MAP[name] ??
-        "Indices, Freight & Crypto";
+      let group: CommodityGroup | undefined =
+        COMMODITY_GROUP_MAP[cleanName] ?? COMMODITY_GROUP_MAP[name];
+      if (!group) {
+        group = "Otros";
+        unmapped.push(name);
+      }
 
       return { name: cleanName, ticker, group, spot, ytdPct, avg2026, avg2025, avg2024 };
     });
+
+    if (unmapped.length) {
+      console.warn(
+        `[commodities] ${unmapped.length} serie(s) sin grupo en COMMODITY_GROUP_MAP → "Otros": ` +
+          unmapped.map((n) => JSON.stringify(n)).join(", "),
+      );
+    }
 
     // Sort by group order, then alphabetically within group
     histMeta.sort((a, b) => {

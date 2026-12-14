@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { computePeSummary } from '@/lib/marketIndices';
 
 // ---------------------------------------------------------------------------
 // Pivot helper: Long → Wide
@@ -37,37 +38,22 @@ export async function GET() {
   try {
     // ── Round 1: fetch all independent data in parallel ────────────────────
     // (PE history full scan + latest snapshotDate for each snapshot table)
-    const [
-      peHistoricoRaw,
-      latestPeSnapshot,
-      latestCompsSnapshot,
-    ] = await Promise.all([
+    // EquityCompsSnapshot se reemplaza entera en cada corrida (ver /api/ingest), pero se
+    // sigue filtrando por la foto más reciente por si quedara más de una.
+    const [peHistoricoRaw, latestCompsSnapshot] = await Promise.all([
       prisma.peHistorico.findMany({ orderBy: { date: 'asc' } }),
-      prisma.peSummarySnapshot.findFirst({
-        orderBy: { snapshotDate: 'desc' },
-        select: { snapshotDate: true },
-      }),
       prisma.equityCompsSnapshot.findFirst({
         orderBy: { snapshotDate: 'desc' },
         select: { snapshotDate: true },
       }),
     ]);
 
-    // ── Round 2: fetch snapshot rows for the latest date ──────────────────
-    const [peSummaryRows, compsRows] = await Promise.all([
-      latestPeSnapshot
-        ? prisma.peSummarySnapshot.findMany({
-            where: { snapshotDate: latestPeSnapshot.snapshotDate },
-            orderBy: { id: 'asc' },
-          })
-        : Promise.resolve([]),
-      latestCompsSnapshot
-        ? prisma.equityCompsSnapshot.findMany({
-            where: { snapshotDate: latestCompsSnapshot.snapshotDate },
-            orderBy: { id: 'asc' },
-          })
-        : Promise.resolve([]),
-    ]);
+    const compsRows = latestCompsSnapshot
+      ? await prisma.equityCompsSnapshot.findMany({
+          where: { snapshotDate: latestCompsSnapshot.snapshotDate },
+          orderBy: { id: 'asc' },
+        })
+      : [];
 
     // ── allHistoriaPE — Long → Wide pivot ─────────────────────────────────
     // Shape: [{ date: "YYYY-MM-DD", "MSCI EM LatAm": 14.2, "IPSA (Chile)": 11.0, ... }]
@@ -76,49 +62,31 @@ export async function GET() {
       peHistoricoRaw.map((r) => ({ date: r.date, colKey: r.indice, value: r.peValue }))
     );
 
-    // ── resumenPE — shape expected by ValuationTable ───────────────────────
-    // ValuationTable expects: Index, "Today (P/E)", median, max, min, stdDev, discount
-    // PeSummarySnapshot stores: index, todayPE, histAvg (≈ median), plus1Std, minus1Std, discount
-    //
-    // stdDev is not stored directly → derive from (plus1Std − histAvg).
-    // max/min are not stored → pass null; ValuationTable falls back to ±2σ bar using stdDev.
-    // discount is stored as String? → recompute as number for type safety.
-    const resumenPE = peSummaryRows.map((r) => {
-      const median = r.histAvg;
-      const stdDev =
-        r.plus1Std != null && median != null ? r.plus1Std - median : null;
-      const discount =
-        r.todayPE != null && median != null && median > 0
-          ? ((r.todayPE / median) - 1) * 100
-          : null;
-
-      return {
-        Index: r.index,
-        'Today (P/E)': r.todayPE,
-        median,
-        max: null as number | null,   // ValuationTable uses ±2σ when stdDev is present
-        min: null as number | null,
-        stdDev,
-        discount,
-      };
-    });
+    // ── resumenPE — calculado desde PeHistorico ───────────────────────────
+    // Antes salía de PeSummarySnapshot, que con las cargas incrementales del script se
+    // calcula sobre ~45 días (y ya venía mal: σ ≈ 0,1). Ahora: último P/E, promedio y
+    // desviación de los últimos 10 años, discount = hoy/promedio − 1. Incluye las series
+    // "– S&P" (legacy: true) para el selector del gráfico; la tabla las excluye.
+    const resumenPE = computePeSummary(peHistoricoRaw);
 
     // ── tablaMaestra — shape expected by PerformanceTable ─────────────────
     // PerformanceTable expects string keys with Spanish-style column names.
     // EquityCompsSnapshot stores camelCase equivalents.
     // roeTrail is Float? in DB — component expects a string it can parseFloat().
+    // Retornos null (p.ej. Merval MXMRVLPA, con historia sólo desde 2026-10) viajan como
+    // null y la tabla los muestra como "–".
     const tablaMaestra = compsRows.map((r) => ({
       Ticker: r.ticker,
       Index_Name: r.indexName,
       'Price (Local)': r.priceLocal,
-      '1W': r.ret1W ?? '',
-      '1M': r.ret1M ?? '',
-      '3M': r.ret3M ?? '',
-      YTD: r.retYTD ?? '',
-      '1Y': r.ret1Y ?? '',
-      '3Y': r.ret3Y ?? '',
-      '5Y': r.ret5Y ?? '',
-      '10Y': r.ret10Y ?? '',
+      '1W': r.ret1W,
+      '1M': r.ret1M,
+      '3M': r.ret3M,
+      YTD: r.retYTD,
+      '1Y': r.ret1Y,
+      '3Y': r.ret3Y,
+      '5Y': r.ret5Y,
+      '10Y': r.ret10Y,
       'EV/EBITDA (Fwd 12m)': r.evEbitdaFwd,
       'P/U (Fwd 12m)': r.peFwd,
       'ROE (Trailing)': r.roeTrail != null ? String(r.roeTrail) : '',
@@ -126,8 +94,8 @@ export async function GET() {
 
     // ── updateDate — formatted as "YYYY-MM-DD HH:MM:SS" ───────────────────
     // Frontend's formatUpdateDate() splits on space → needs that exact format.
-    const updateDate = latestPeSnapshot
-      ? latestPeSnapshot.snapshotDate.toISOString().replace('T', ' ').slice(0, 19)
+    const updateDate = latestCompsSnapshot
+      ? latestCompsSnapshot.snapshotDate.toISOString().replace('T', ' ').slice(0, 19)
       : null;
 
     return NextResponse.json({

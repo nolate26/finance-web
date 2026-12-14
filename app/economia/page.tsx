@@ -10,9 +10,10 @@ import MacroPanel from "@/components/economia/MacroPanel";
 import CommoditiesPanel from "@/components/economia/CommoditiesPanel";
 import { Calendar } from "lucide-react";
 import ExportButtons from "@/components/ExportButtons";
+import type { PeSummaryRow } from "@/lib/marketIndices";
 
 interface EconomiaData {
-  resumenPE: Record<string, unknown>[];
+  resumenPE: PeSummaryRow[];
   tablaMaestra: Record<string, unknown>[];
   allHistoriaPE: Record<string, unknown>[];
   updateDate: string | null;
@@ -103,8 +104,12 @@ export default function EconomiaPage() {
     );
   }
 
-  // All available index names for secondary chart dropdowns
-  const allIndices = (data.resumenPE as { Index: string }[]).map((r) => r.Index);
+  // All available index names for secondary chart dropdowns. Se arma desde los datos:
+  // incluye las series "– S&P" (P/E del índice anterior de IPSA/BVL/Merval), al final.
+  const allIndices = data.resumenPE
+    .slice()
+    .sort((a, b) => Number(a.legacy) - Number(b.legacy) || a.Index.localeCompare(b.Index))
+    .map((r) => r.Index);
 
   return (
     <div className="max-w-[1600px] mx-auto page-shell">
@@ -169,13 +174,14 @@ export default function EconomiaPage() {
           <div className="flex justify-end mb-3">
             <ExportButtons
               sheets={() => {
-                type PE = { Index: string; "Today (P/E)": number | null; median: number | null; max: number | null; min: number | null; stdDev: number | null; discount: number | null };
-                const summaryRows = (data.resumenPE as PE[]).map((r) => [r.Index, r["Today (P/E)"] ?? null, r.median ?? null, r.max ?? null, r.min ?? null, r.stdDev ?? null, r.discount ?? null]);
+                const summaryRows = data.resumenPE
+                  .filter((r) => !r.legacy)
+                  .map((r) => [r.Index, r["Today (P/E)"] ?? null, r.avg ?? null, r.stdDev ?? null, r.discount ?? null, r.since ?? null]);
                 const hist = data.allHistoriaPE as Record<string, unknown>[];
                 const indices = Object.keys(hist[0] ?? {}).filter((k) => k !== "date");
                 const histRows = hist.map((r) => [String(r.date), ...indices.map((idx) => (r[idx] as number | null) ?? null)]);
                 return [
-                  { name: "PE Summary",  headers: ["Index", "Today P/E", "Median", "Max", "Min", "Std Dev", "Discount %"], rows: summaryRows },
+                  { name: "PE Summary",  headers: ["Index", "Today P/E", "Avg 10Y", "Std Dev 10Y", "Discount %", "History since"], rows: summaryRows },
                   { name: "PE History",  headers: ["Date", ...indices], rows: histRows },
                 ];
               }}

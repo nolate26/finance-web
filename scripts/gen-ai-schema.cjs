@@ -214,17 +214,37 @@ V("macro_index_pe_history",
   `SELECT p.date::date AS date, p.indice AS index_name, p."peValue" AS pe FROM "PeHistorico" p`,
   { date: "Fecha.", index_name: "Índice.", pe: "P/E (veces)." });
 
+// Calculada desde PeHistorico (desde 2026-12; PeSummarySnapshot quedó congelada porque el
+// script, con cargas incrementales, la calculaba sobre ~45 días). Misma lógica que
+// lib/marketIndices.ts computePeSummary: ventana de 10 años desde el último dato, σ muestral.
 V("macro_index_pe_summary",
-  "P/E actual de cada índice contra su historia (promedio y bandas ±1 desviación estándar), por foto. Usá is_latest = true.",
+  "P/E actual de cada índice contra su promedio de 10 años (y bandas ±1 desviación estándar), una fila por índice, calculado en vivo desde macro_index_pe_history. Es lo que muestra la tabla 'Valuación P/E' de Market Overview. Las filas con is_legacy = true son la historia del índice ANTERIOR de IPSA/BVL/Merval (nombre terminado en ' – S&P'): para el dato actual usá is_legacy = false.",
   `
-SELECT p."snapshotDate"::date AS snapshot_date, p.index AS index_name, p."todayPE" AS pe_today, p."histAvg" AS pe_hist_avg,
-       p."plus1Std" AS pe_plus_1sd, p."minus1Std" AS pe_minus_1sd, ${num("p.discount")} AS discount_vs_avg_pct,
-       (p."snapshotDate"::date = max(p."snapshotDate"::date) OVER ()) AS is_latest
-  FROM "PeSummarySnapshot" p`,
+WITH pts AS (
+  SELECT h.indice, h.date, h."peValue" AS pe,
+         max(h.date) OVER (PARTITION BY h.indice) AS last_date,
+         min(h.date) OVER (PARTITION BY h.indice) AS first_date
+    FROM "PeHistorico" h
+   WHERE h."peValue" IS NOT NULL AND h."peValue" <> 'NaN'::float8
+)
+SELECT p.last_date::date AS as_of, p.indice AS index_name,
+       max(p.pe) FILTER (WHERE p.date = p.last_date) AS pe_today,
+       avg(p.pe) AS pe_avg_10y,
+       avg(p.pe) + stddev_samp(p.pe) AS pe_plus_1sd,
+       avg(p.pe) - stddev_samp(p.pe) AS pe_minus_1sd,
+       (max(p.pe) FILTER (WHERE p.date = p.last_date) / NULLIF(avg(p.pe), 0) - 1) * 100 AS discount_vs_avg_pct,
+       CASE WHEN p.first_date > p.last_date - interval '10 years' + interval '1 month' THEN p.first_date::date END AS history_since,
+       (p.indice LIKE '% – S&P') AS is_legacy
+  FROM pts p
+ WHERE p.date >= p.last_date - interval '10 years'
+ GROUP BY p.indice, p.last_date, p.first_date`,
   {
-    snapshot_date: "Fecha de la foto.", index_name: "Índice.", pe_today: "P/E actual.", pe_hist_avg: "P/E promedio histórico.",
-    pe_plus_1sd: "Promedio + 1 desviación estándar.", pe_minus_1sd: "Promedio − 1 desviación estándar.",
-    discount_vs_avg_pct: "Descuento (−) o premio (+) vs el promedio, en % (−5.2 = 5,2% de descuento).", is_latest: LATEST("del set"),
+    as_of: "Fecha del último P/E del índice.", index_name: "Índice.", pe_today: "P/E actual (último dato).",
+    pe_avg_10y: "P/E promedio de los últimos 10 años (o de toda la historia si es más corta, ver history_since).",
+    pe_plus_1sd: "Promedio 10 años + 1 desviación estándar.", pe_minus_1sd: "Promedio 10 años − 1 desviación estándar.",
+    discount_vs_avg_pct: "Descuento (−) o premio (+) del P/E actual vs el promedio 10 años, en % (−5.2 = 5,2% de descuento).",
+    history_since: "Primer dato de la serie cuando la historia es menor a 10 años (promedio con menos datos). NULL si cubre los 10 años.",
+    is_legacy: "true = serie del índice anterior de IPSA/BVL/Merval (' – S&P'), ya no se actualiza.",
   });
 
 V("macro_index_comps",

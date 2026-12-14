@@ -48,6 +48,111 @@ function toBool(v: unknown): boolean {
   return false;
 }
 
+// Día calendario del payload → 'YYYY-MM-DD'. Las series de market están guardadas a
+// medianoche (timestamp sin zona); tomar el día literal del string evita que un
+// "2026-11-20T00:00:00" sin zona, parseado en otra TZ, caiga en otra hora y no calce
+// con la PK (duplicaría el día en vez de sobrescribirlo).
+function dayKey(v: unknown): string | null {
+  if (v == null || v === '') return null;
+  if (typeof v === 'string') {
+    const m = v.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+  }
+  const d = new Date(v as string | number);
+  return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+function numOrNull(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Series históricas de market (Macro_to_db.py). Desde 2026-12 las cargas son
+// INCREMENTALES: cada corrida re-manda los últimos ~45 días de cada serie, con valores
+// revisados (FAO y otros mensuales se publican con atraso). Por eso es UPSERT que
+// SOBRESCRIBE: skipDuplicates dejaba el primer valor para siempre, y un replace de tabla
+// borraría la historia que ya no viene en el payload.
+const MARKET_SERIES = {
+  PeHistorico:        { table: '"PeHistorico"',        keys: ['indice'],             value: 'peValue', column: '"peValue"' },
+  MacroHistorico:     { table: '"MacroHistorico"',     keys: ['pais', 'indicador'],  value: 'valor',   column: 'valor' },
+  CommodityHistorico: { table: '"CommodityHistorico"', keys: ['commodity'],          value: 'precio',  column: 'precio' },
+} as const;
+type MarketSeries = keyof typeof MARKET_SERIES;
+
+async function upsertMarketSeries(name: MarketSeries, rows: Record<string, any>[]) {
+  const cfg = MARKET_SERIES[name];
+  const parsed = rows.map((r) => ({
+    date:  dayKey(r.date),
+    keys:  cfg.keys.map((k) => (r[k] == null ? '' : String(r[k]).trim())),
+    value: numOrNull(r[cfg.value]),
+  }));
+  const valid = dedupeBy(
+    parsed.filter((r) => r.date && r.keys.every(Boolean)),
+    (r) => `${r.date}|${r.keys.join('|')}`,
+  );
+  const skipped = rows.length - parsed.filter((r) => r.date && r.keys.every(Boolean)).length;
+
+  // Un solo INSERT … SELECT unnest() por lote: 3-4 parámetros (arrays) sin importar
+  // cuántas filas. Lotes de 10k para que la primera corrida (historia completa) no arme
+  // un statement gigante. Todo en una transacción: o entra el payload entero o nada.
+  const keyCols = cfg.keys.map((k) => `"${k}"`).join(', ');
+  const sql =
+    `INSERT INTO ${cfg.table} (date, ${keyCols}, ${cfg.column})
+     SELECT d::timestamp, ${cfg.keys.map((_, i) => `k${i}`).join(', ')}, v
+       FROM unnest($1::text[], ${cfg.keys.map((_, i) => `$${i + 2}::text[]`).join(', ')}, $${cfg.keys.length + 2}::float8[])
+            AS t(d, ${cfg.keys.map((_, i) => `k${i}`).join(', ')}, v)
+     ON CONFLICT (date, ${keyCols}) DO UPDATE SET ${cfg.column} = EXCLUDED.${cfg.column}`;
+  const CHUNK = 10_000;
+  await prisma.$transaction(async (tx) => {
+    for (let i = 0; i < valid.length; i += CHUNK) {
+      const part = valid.slice(i, i + CHUNK);
+      await tx.$executeRawUnsafe(
+        sql,
+        part.map((r) => r.date),
+        ...cfg.keys.map((_, k) => part.map((r) => r.keys[k])),
+        part.map((r) => r.value),
+      );
+    }
+  }, { timeout: 120_000 });
+
+  const dates = valid.map((r) => r.date as string).sort();
+  return {
+    success: true,
+    message: `${name}: ${valid.length} filas upsert (${dates[0] ?? '—'} → ${dates[dates.length - 1] ?? '—'})` +
+      (skipped ? `, ${skipped} descartadas por falta de fecha o clave.` : '.'),
+    written: valid.length,
+    skipped,
+  };
+}
+
+// Tablas snapshot: cada corrida trae la foto COMPLETA → se reemplaza la tabla entera.
+// Todas las filas llevan el mismo snapshotDate (el front lee "la foto más reciente").
+// Un payload vacío no borra nada. Ojo: el script tiene que mandar cada snapshot en UN
+// solo request; si lo partiera en lotes, cada lote borraría el anterior.
+const SNAPSHOT_TABLES = ['EquityCompsSnapshot', 'MacroForecasts', 'CommodityForecasts'] as const;
+type SnapshotTable = (typeof SNAPSHOT_TABLES)[number];
+
+async function replaceSnapshot(name: SnapshotTable, rows: Record<string, any>[]) {
+  if (rows.length === 0) {
+    return NextResponse.json({ error: `${name}: payload sin filas. No se borró la foto vigente.` }, { status: 400 });
+  }
+  const snapshotDate = new Date();
+  const data = normalizeRows(rows.map(({ id: _id, ...r }) => ({ snapshotDate, ...r })));
+  const ops = {
+    EquityCompsSnapshot: () => [prisma.equityCompsSnapshot.deleteMany({}), prisma.equityCompsSnapshot.createMany({ data })],
+    MacroForecasts:      () => [prisma.macroForecasts.deleteMany({}),      prisma.macroForecasts.createMany({ data })],
+    CommodityForecasts:  () => [prisma.commodityForecasts.deleteMany({}),  prisma.commodityForecasts.createMany({ data })],
+  }[name]();
+  const [{ count: deleted }] = (await prisma.$transaction(ops)) as { count: number }[];
+  return NextResponse.json({
+    success: true,
+    message: `${name} reemplazada: ${deleted} filas borradas, ${data.length} escritas.`,
+    replaced: deleted,
+    written: data.length,
+  });
+}
+
 // Tablas dadas de baja en la limpieza de la BDD (2026-11). Se responden con 410 y un
 // mensaje explícito, para que el script de Python que todavía las mande lo diga en su log
 // en vez de un "no reconocida" que parece un typo. Respaldo de los datos en backups/.
@@ -84,30 +189,29 @@ export async function POST(request: Request) {
     // Guardamos el nombre real para el log
     tableName = table;
 
-    // Usamos skipDuplicates para proteger la base de datos de cargas repetidas
     switch (table) {
       // --- TABLAS DE MARKET ---
+      // Series históricas: upsert que sobrescribe (cargas incrementales, ver MARKET_SERIES).
       case 'PeHistorico':
-        await prisma.peHistorico.createMany({ data: rows, skipDuplicates: true });
-        break;
       case 'CommodityHistorico':
-        await prisma.commodityHistorico.createMany({ data: rows, skipDuplicates: true });
-        break;
       case 'MacroHistorico':
-        await prisma.macroHistorico.createMany({ data: rows, skipDuplicates: true });
-        break;
-      case 'MacroForecasts':
-        await prisma.macroForecasts.createMany({ data: rows });
-        break;
-      case 'CommodityForecasts':
-        await prisma.commodityForecasts.createMany({ data: rows });
-        break;
-      case 'PeSummarySnapshot':
-        await prisma.peSummarySnapshot.createMany({ data: rows });
-        break;
+        return NextResponse.json(await upsertMarketSeries(table, rows));
+
+      // Fotos completas: reemplazo total de la tabla.
       case 'EquityCompsSnapshot':
-        await prisma.equityCompsSnapshot.createMany({ data: rows });
-        break;
+      case 'MacroForecasts':
+      case 'CommodityForecasts':
+        return await replaceSnapshot(table, rows);
+
+      // Con cargas incrementales el script lo calcula sobre ~45 días: ya no sirve. El
+      // resumen de P/E sale de PeHistorico (api/economia y la vista ai). Se responde OK
+      // sin escribir para que el script no falle mientras lo siga mandando.
+      case 'PeSummarySnapshot':
+        return NextResponse.json({
+          success: true,
+          ignored: true,
+          message: 'PeSummarySnapshot se ignora: el resumen de P/E se calcula desde PeHistorico. Se puede quitar del script.',
+        });
 
       // --- TABLAS DE FONDOS Y UNIVERSO ---
       case 'FundPortfolioWeights':
@@ -362,20 +466,53 @@ export async function POST(request: Request) {
         await prisma.shortInterest.createMany({ data: withCanonicalTicker(rows), skipDuplicates: true });
         break;
       case 'PriceRange52w': {
-        // Columnas explícitas (camelCase o snake_case, como los otros casos): Prisma rechaza
-        // claves desconocidas, así que `market_cap` del script tiene que mapearse a marketCap.
-        // Sigue siendo insert-only (skipDuplicates): el market cap entra en las fechas nuevas.
-        const priceRows = (rows as any[]).map((r) => ({
-          ticker:    r.ticker,
-          date:      r.date,
-          pxLast:    r.pxLast    ?? r.px_last   ?? null,
-          high52w:   r.high52w   ?? r.high_52w  ?? null,
-          low52w:    r.low52w    ?? r.low_52w   ?? null,
-          pctRange:  r.pctRange  ?? r.pct_range ?? null,
-          marketCap: r.marketCap ?? r.market_cap ?? null,
-        }));
-        await prisma.priceRange52w.createMany({ data: withCanonicalTicker(priceRows), skipDuplicates: true });
-        break;
+        // Desde 2026-12 lo manda un script aparte, varias veces al día. Una fila por
+        // (ticker, día) y cada corrida SOBRESCRIBE la del día: con skipDuplicates ganaba la
+        // primera corrida y el precio quedaba congelado en el de la mañana. Se conserva la
+        // historia diaria (la usan los extracts de consenso y el export).
+        // Opcionales con COALESCE: una corrida que no trae market cap o rango no borra el
+        // que ya había para ese día.
+        const priceRows = dedupeBy(
+          (rows as any[])
+            .map((r) => ({
+              ticker:    r.ticker == null ? '' : normalizeTicker(String(r.ticker)),
+              date:      dayKey(r.date),
+              pxLast:    numOrNull(r.pxLast    ?? r.px_last),
+              high52w:   numOrNull(r.high52w   ?? r.high_52w),
+              low52w:    numOrNull(r.low52w    ?? r.low_52w),
+              pctRange:  numOrNull(r.pctRange  ?? r.pct_range),
+              marketCap: numOrNull(r.marketCap ?? r.market_cap),
+            }))
+            .filter((r) => r.ticker && r.date && r.pxLast !== null),
+          (r) => `${r.ticker}|${r.date}`,
+        );
+        const priceSkipped = rows.length - priceRows.length;
+        if (priceRows.length > 0) {
+          await prisma.$executeRaw`
+            INSERT INTO price_range_52w (ticker, date, "pxLast", high52w, low52w, "pctRange", market_cap)
+            SELECT * FROM unnest(
+              ${priceRows.map((r) => r.ticker)}::text[],
+              ${priceRows.map((r) => r.date)}::date[],
+              ${priceRows.map((r) => r.pxLast)}::float8[],
+              ${priceRows.map((r) => r.high52w)}::float8[],
+              ${priceRows.map((r) => r.low52w)}::float8[],
+              ${priceRows.map((r) => r.pctRange)}::float8[],
+              ${priceRows.map((r) => r.marketCap)}::float8[])
+            ON CONFLICT (ticker, date) DO UPDATE SET
+              "pxLast"   = EXCLUDED."pxLast",
+              high52w    = COALESCE(EXCLUDED.high52w,    price_range_52w.high52w),
+              low52w     = COALESCE(EXCLUDED.low52w,     price_range_52w.low52w),
+              "pctRange" = COALESCE(EXCLUDED."pctRange", price_range_52w."pctRange"),
+              market_cap = COALESCE(EXCLUDED.market_cap, price_range_52w.market_cap)`;
+        }
+        const priceDates = [...new Set(priceRows.map((r) => r.date))].sort();
+        return NextResponse.json({
+          success: true,
+          message: `PriceRange52w: ${priceRows.length} filas upsert (${priceDates.join(', ') || '—'})` +
+            (priceSkipped ? `, ${priceSkipped} descartadas (sin ticker, fecha o pxLast) o repetidas.` : '.'),
+          written: priceRows.length,
+          skipped: priceSkipped,
+        });
       }
       case 'AnalystRecommendation':
         await prisma.analystRecommendation.createMany({ data: withCanonicalTicker(rows), skipDuplicates: true });
@@ -492,9 +629,8 @@ export async function POST(request: Request) {
       }
       // 👆 HASTA AQUÍ 👆
       // --- RETORNOS DE STOCK SELECTION (SNAPSHOT: REEMPLAZO TOTAL) ---
-      // ⚠️ ÚNICO caso que BORRA antes de insertar. El resto de las tablas acumulan
-      // historia; ésta guarda un solo estado vigente, así que cada corrida pisa la
-      // anterior. Si algún día se quiere serie, hay que cambiar la @id del modelo a
+      // ⚠️ BORRA antes de insertar (igual que las fotos de market, ver replaceSnapshot):
+      // guarda un solo estado vigente, así que cada corrida pisa la anterior. Si algún día se quiere serie, hay que cambiar la @id del modelo a
       // [tickerBBG, asOf] y sacar el deleteMany de acá.
       //
       // Payload:

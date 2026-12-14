@@ -4,19 +4,22 @@ import { PATRIA } from "@/lib/patriaTheme";
 
 import { useState } from "react";
 import { usePhone } from "@/lib/useBreakpoint";
+import { INDEX_GROUPS, ALL_GROUPED } from "@/lib/marketIndices";
 
+// Los retornos vienen como texto ("-2.7%") o null cuando el índice no tiene historia
+// suficiente (p.ej. Merval MXMRVLPA, desde 2026-10): se muestran como "–".
 interface TablaRow {
   Ticker: string;
   Index_Name: string;
   "Price (Local)": number;
-  "1W": string;
-  "1M": string;
-  "3M": string;
-  YTD: string;
-  "1Y": string;
-  "3Y": string;
-  "5Y": string;
-  "10Y": string;
+  "1W": string | null;
+  "1M": string | null;
+  "3M": string | null;
+  YTD: string | null;
+  "1Y": string | null;
+  "3Y": string | null;
+  "5Y": string | null;
+  "10Y": string | null;
   "EV/EBITDA (Fwd 12m)": number | null;
   "P/U (Fwd 12m)": number | null;
   "ROE (Trailing)": string;
@@ -26,15 +29,6 @@ interface Props {
   data: TablaRow[];
 }
 
-const INDEX_GROUPS = [
-  { label: "MUNDO",  indices: ["MSCI World ACWI"] },
-  { label: "LATAM",  indices: ["MSCI EM LatAm", "MSCI EM Small Cap", "IPSA (Chile)", "Bovespa (Brasil)", "Mexbol (Mexico)", "Merval (Argentina)", "Colcap (Colombia)", "BVL (Peru)", "SMLLBV (Brasil)"] },
-  { label: "EEUU",   indices: ["Dow Jones (US)", "S&P 500 (US)", "Nasdaq 100 (US)", "Russell 2000 (US)"] },
-  { label: "EUROPA", indices: ["Stoxx Europe 600", "FTSE 100 (UK)", "DAX (Alemania)", "CAC 40 (Francia)", "Swiss Market (Suiza)"] },
-  { label: "ASIA",   indices: ["Nikkei 225 (Japon)", "Topix Index (Japon)", "Hang Seng (Hong Kong)", "Hang Seng Tech (Hong Kong)", "CSI 300 (China)", "Kospi Index (Corea)", "S&P/ASX 200 (Australia)", "Nifty 50 (India)"] },
-];
-
-const ALL_GROUPED = new Set(INDEX_GROUPS.flatMap((g) => g.indices));
 const PERIODS = ["1W", "1M", "3M", "YTD", "1Y", "3Y", "5Y", "10Y"] as const;
 type Period = (typeof PERIODS)[number];
 type SortKey = "Price (Local)" | Period | "EV/EBITDA (Fwd 12m)" | "P/U (Fwd 12m)" | "ROE (Trailing)";
@@ -53,24 +47,23 @@ const PHONE_SETS = [
 ] as const satisfies readonly { id: string; label: string; cols: readonly ColKey[] }[];
 type PhoneSet = (typeof PHONE_SETS)[number]["id"];
 
-function pctColor(val: string) {
-  const n = parseFloat(val);
-  if (isNaN(n)) return "rgba(13,13,56,0.62)";
+function pctColor(n: number) {
   if (n > 0) return "#001EAF";
   if (n < 0) return "#F8485E";
   return "rgba(13,13,56,0.62)";
 }
 
-function pctCell(val: string) {
-  const color = pctColor(val);
-  const n = parseFloat(val);
+function pctCell(val: string | null) {
+  const n = val == null ? NaN : parseFloat(val);
+  if (isNaN(n)) return <span style={{ color: "rgba(13,13,56,0.28)" }}>–</span>;
+  const color = pctColor(n);
   return (
     <span
       className="font-secondary tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded"
       style={{ color, background: `${color}12` }}
     >
-      {!isNaN(n) && n > 0 ? "+" : ""}
-      {val ?? "—"}
+      {n > 0 ? "+" : ""}
+      {val}
     </span>
   );
 }
@@ -95,8 +88,8 @@ function numVal(row: TablaRow, key: SortKey): number {
   if (key === "EV/EBITDA (Fwd 12m)") return row["EV/EBITDA (Fwd 12m)"] ?? -Infinity;
   if (key === "P/U (Fwd 12m)") return row["P/U (Fwd 12m)"] ?? -Infinity;
   if (key === "ROE (Trailing)") return parseFloat(row["ROE (Trailing)"]) ?? -Infinity;
-  // Period strings like "-2.7%"
-  const v = parseFloat(row[key as Period]);
+  // Period strings like "-2.7%" (null → al final)
+  const v = parseFloat(row[key as Period] ?? "");
   return isNaN(v) ? -Infinity : v;
 }
 
@@ -254,10 +247,10 @@ export default function PerformanceTable({ data }: Props) {
                 </th>
               ))}
               {show("ev") && <th className="px-4 py-2.5 text-center">
-                <SortBtn label="EV/EBITDA" sortKey="EV/EBITDA (Fwd 12m)" cfg={sortCfg} onSort={handleSort} />
+                <SortBtn label="EV/EBITDA NTM" sortKey="EV/EBITDA (Fwd 12m)" cfg={sortCfg} onSort={handleSort} />
               </th>}
               {show("pu") && <th className="px-4 py-2.5 text-center">
-                <SortBtn label="P/U" sortKey="P/U (Fwd 12m)" cfg={sortCfg} onSort={handleSort} />
+                <SortBtn label="P/U NTM" sortKey="P/U (Fwd 12m)" cfg={sortCfg} onSort={handleSort} />
               </th>}
               {show("roe") && <th className="px-4 py-2.5 text-center">
                 <SortBtn label="ROE" sortKey="ROE (Trailing)" cfg={sortCfg} onSort={handleSort} />

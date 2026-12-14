@@ -229,19 +229,34 @@ COMMENT ON COLUMN ai.macro_index_pe_history.pe IS 'P/E (veces).';
 
 -- ── ai.macro_index_pe_summary ────────────────────────────────────────────────
 CREATE VIEW ai.macro_index_pe_summary AS
-SELECT p."snapshotDate"::date AS snapshot_date, p.index AS index_name, p."todayPE" AS pe_today, p."histAvg" AS pe_hist_avg,
-       p."plus1Std" AS pe_plus_1sd, p."minus1Std" AS pe_minus_1sd, (CASE WHEN btrim(replace(replace(p.discount, '%', ''), ',', '')) ~ '^[+-]?[0-9]*\.?[0-9]+$' THEN btrim(replace(replace(p.discount, '%', ''), ',', ''))::numeric END) AS discount_vs_avg_pct,
-       (p."snapshotDate"::date = max(p."snapshotDate"::date) OVER ()) AS is_latest
-  FROM "PeSummarySnapshot" p;
-COMMENT ON VIEW ai.macro_index_pe_summary IS 'P/E actual de cada índice contra su historia (promedio y bandas ±1 desviación estándar), por foto. Usá is_latest = true.';
-COMMENT ON COLUMN ai.macro_index_pe_summary.snapshot_date IS 'Fecha de la foto.';
+WITH pts AS (
+  SELECT h.indice, h.date, h."peValue" AS pe,
+         max(h.date) OVER (PARTITION BY h.indice) AS last_date,
+         min(h.date) OVER (PARTITION BY h.indice) AS first_date
+    FROM "PeHistorico" h
+   WHERE h."peValue" IS NOT NULL AND h."peValue" <> 'NaN'::float8
+)
+SELECT p.last_date::date AS as_of, p.indice AS index_name,
+       max(p.pe) FILTER (WHERE p.date = p.last_date) AS pe_today,
+       avg(p.pe) AS pe_avg_10y,
+       avg(p.pe) + stddev_samp(p.pe) AS pe_plus_1sd,
+       avg(p.pe) - stddev_samp(p.pe) AS pe_minus_1sd,
+       (max(p.pe) FILTER (WHERE p.date = p.last_date) / NULLIF(avg(p.pe), 0) - 1) * 100 AS discount_vs_avg_pct,
+       CASE WHEN p.first_date > p.last_date - interval '10 years' + interval '1 month' THEN p.first_date::date END AS history_since,
+       (p.indice LIKE '% – S&P') AS is_legacy
+  FROM pts p
+ WHERE p.date >= p.last_date - interval '10 years'
+ GROUP BY p.indice, p.last_date, p.first_date;
+COMMENT ON VIEW ai.macro_index_pe_summary IS 'P/E actual de cada índice contra su promedio de 10 años (y bandas ±1 desviación estándar), una fila por índice, calculado en vivo desde macro_index_pe_history. Es lo que muestra la tabla ''Valuación P/E'' de Market Overview. Las filas con is_legacy = true son la historia del índice ANTERIOR de IPSA/BVL/Merval (nombre terminado en '' – S&P''): para el dato actual usá is_legacy = false.';
+COMMENT ON COLUMN ai.macro_index_pe_summary.as_of IS 'Fecha del último P/E del índice.';
 COMMENT ON COLUMN ai.macro_index_pe_summary.index_name IS 'Índice.';
-COMMENT ON COLUMN ai.macro_index_pe_summary.pe_today IS 'P/E actual.';
-COMMENT ON COLUMN ai.macro_index_pe_summary.pe_hist_avg IS 'P/E promedio histórico.';
-COMMENT ON COLUMN ai.macro_index_pe_summary.pe_plus_1sd IS 'Promedio + 1 desviación estándar.';
-COMMENT ON COLUMN ai.macro_index_pe_summary.pe_minus_1sd IS 'Promedio − 1 desviación estándar.';
-COMMENT ON COLUMN ai.macro_index_pe_summary.discount_vs_avg_pct IS 'Descuento (−) o premio (+) vs el promedio, en % (−5.2 = 5,2% de descuento).';
-COMMENT ON COLUMN ai.macro_index_pe_summary.is_latest IS 'true = es la foto más reciente del set. Filtrá por esto para "el dato actual".';
+COMMENT ON COLUMN ai.macro_index_pe_summary.pe_today IS 'P/E actual (último dato).';
+COMMENT ON COLUMN ai.macro_index_pe_summary.pe_avg_10y IS 'P/E promedio de los últimos 10 años (o de toda la historia si es más corta, ver history_since).';
+COMMENT ON COLUMN ai.macro_index_pe_summary.pe_plus_1sd IS 'Promedio 10 años + 1 desviación estándar.';
+COMMENT ON COLUMN ai.macro_index_pe_summary.pe_minus_1sd IS 'Promedio 10 años − 1 desviación estándar.';
+COMMENT ON COLUMN ai.macro_index_pe_summary.discount_vs_avg_pct IS 'Descuento (−) o premio (+) del P/E actual vs el promedio 10 años, en % (−5.2 = 5,2% de descuento).';
+COMMENT ON COLUMN ai.macro_index_pe_summary.history_since IS 'Primer dato de la serie cuando la historia es menor a 10 años (promedio con menos datos). NULL si cubre los 10 años.';
+COMMENT ON COLUMN ai.macro_index_pe_summary.is_legacy IS 'true = serie del índice anterior de IPSA/BVL/Merval ('' – S&P''), ya no se actualiza.';
 
 -- ── ai.macro_index_comps ─────────────────────────────────────────────────────
 CREATE VIEW ai.macro_index_comps AS

@@ -3,16 +3,9 @@
 import { PATRIA, SLOT_COLORS } from "@/lib/patriaTheme";
 
 import { useState } from "react";
+import { INDEX_GROUPS, ALL_GROUPED, type PeSummaryRow } from "@/lib/marketIndices";
 
-interface ResumenRow {
-  Index: string;
-  "Today (P/E)": number | null;
-  median: number | null;
-  max: number | null;
-  min: number | null;
-  stdDev: number | null;
-  discount: number | null;
-}
+type ResumenRow = PeSummaryRow;
 
 interface Props {
   data: ResumenRow[];
@@ -20,18 +13,10 @@ interface Props {
   selectedIndices: string[];
 }
 
-const INDEX_GROUPS = [
-  { label: "MUNDO",  indices: ["MSCI World ACWI"] },
-  { label: "LATAM",  indices: ["MSCI EM LatAm", "MSCI EM Small Cap", "IPSA (Chile)", "Bovespa (Brasil)", "Mexbol (Mexico)", "Merval (Argentina)", "Colcap (Colombia)", "BVL (Peru)", "SMLLBV (Brasil)"] },
-  { label: "EEUU",   indices: ["Dow Jones (US)", "S&P 500 (US)", "Nasdaq 100 (US)", "Russell 2000 (US)"] },
-  { label: "EUROPA", indices: ["Stoxx Europe 600", "FTSE 100 (UK)", "DAX (Alemania)", "CAC 40 (Francia)", "Swiss Market (Suiza)"] },
-  { label: "ASIA",   indices: ["Nikkei 225 (Japon)", "Topix Index (Japon)", "Hang Seng (Hong Kong)", "Hang Seng Tech (Hong Kong)", "CSI 300 (China)", "Kospi Index (Corea)", "S&P/ASX 200 (Australia)", "Nifty 50 (India)"] },
-];
+const MONTHS_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const fmtSince = (ym: string) => `${MONTHS_ES[parseInt(ym.slice(5, 7), 10) - 1]}-${ym.slice(0, 4)}`;
 
-const ALL_GROUPED = new Set(INDEX_GROUPS.flatMap((g) => g.indices));
-
-
-type SortKey = "Today (P/E)" | "median" | "discount";
+type SortKey = "Today (P/E)" | "avg" | "discount";
 interface SortConfig { key: SortKey; dir: "asc" | "desc" }
 
 function discountColor(d: number | null): string {
@@ -44,23 +29,14 @@ function discountColor(d: number | null): string {
 function peBar(
   today: number | null,
   median: number | null,
-  min: number | null,
-  max: number | null,
   stdDev: number | null,
 ) {
-  if (median == null) return { todayPct: null, medianPct: 50, sigmaLeftPct: null, sigmaWidthPct: null, lo: null, hi: null };
-
-  // Outer bar range: ±2σ when available, fallback to min/max
-  let lo: number, hi: number;
-  if (stdDev != null && stdDev > 0) {
-    lo = median - 2 * stdDev;
-    hi = median + 2 * stdDev;
-  } else if (min != null && max != null && max > min) {
-    lo = min;
-    hi = max;
-  } else {
+  // Outer bar range: ±2σ around the 10Y average
+  if (median == null || stdDev == null || !(stdDev > 0)) {
     return { todayPct: null, medianPct: 50, sigmaLeftPct: null, sigmaWidthPct: null, lo: null, hi: null };
   }
+  const lo = median - 2 * stdDev;
+  const hi = median + 2 * stdDev;
 
   const range = hi - lo;
   const medianPct = Math.max(0, Math.min(100, ((median - lo) / range) * 100));
@@ -117,7 +93,7 @@ function IndexRow({ row, slot, slotColor, isLast, onSelectIndex }: {
 }) {
   const isActive = slot !== -1;
   const discColor = discountColor(row.discount);
-  const { todayPct, medianPct, sigmaLeftPct, sigmaWidthPct, lo, hi } = peBar(row["Today (P/E)"], row.median, row.min, row.max, row.stdDev);
+  const { todayPct, medianPct, sigmaLeftPct, sigmaWidthPct, lo, hi } = peBar(row["Today (P/E)"], row.avg, row.stdDev);
 
   return (
     <tr
@@ -147,7 +123,18 @@ function IndexRow({ row, slot, slotColor, isLast, onSelectIndex }: {
               G{slot + 1}
             </span>
           )}
-          {row.Index}
+          <span>
+            {row.Index}
+            {row.since && (
+              <span
+                className="block text-[10px] font-secondary font-normal"
+                style={{ color: "rgba(13,13,56,0.45)" }}
+                title="Historia de P/E menor a 10 años: el promedio y la desviación usan sólo los datos disponibles."
+              >
+                desde {fmtSince(row.since)}
+              </span>
+            )}
+          </span>
         </div>
       </td>
 
@@ -156,9 +143,9 @@ function IndexRow({ row, slot, slotColor, isLast, onSelectIndex }: {
         {row["Today (P/E)"] != null ? `${row["Today (P/E)"]!.toFixed(1)}x` : "—"}
       </td>
 
-      {/* Mediana 10Y */}
+      {/* Promedio 10Y */}
       <td className="px-4 py-2.5 text-center font-secondary tabular-nums" style={{ color: "rgba(13,13,56,0.62)" }}>
-        {row.median != null ? `${row.median.toFixed(1)}x` : "—"}
+        {row.avg != null ? `${row.avg.toFixed(1)}x` : "—"}
       </td>
 
       {/* Descuento */}
@@ -225,8 +212,10 @@ export default function ValuationTable({ data, onSelectIndex, selectedIndices }:
     );
   }
 
-  const dataMap = new Map(data.map((r) => [r.Index, r]));
-  const ungrouped = data.filter((r) => !ALL_GROUPED.has(r.Index));
+  // Las series "– S&P" (P/E del índice anterior de IPSA/BVL/Merval) sólo van al selector del gráfico.
+  const current = data.filter((r) => !r.legacy);
+  const dataMap = new Map(current.map((r) => [r.Index, r]));
+  const ungrouped = current.filter((r) => !ALL_GROUPED.has(r.Index));
 
   return (
     <div className="card overflow-hidden">
@@ -253,7 +242,7 @@ export default function ValuationTable({ data, onSelectIndex, selectedIndices }:
                 <SortBtn label="P/E Hoy" sortKey="Today (P/E)" cfg={sortCfg} onSort={handleSort} center />
               </th>
               <th className="px-4 py-2.5 text-center">
-                <SortBtn label="Mediana 10Y" sortKey="median" cfg={sortCfg} onSort={handleSort} center />
+                <SortBtn label="Promedio 10Y" sortKey="avg" cfg={sortCfg} onSort={handleSort} center />
               </th>
               <th className="px-4 py-2.5 text-center">
                 <SortBtn label="Descuento" sortKey="discount" cfg={sortCfg} onSort={handleSort} center />
