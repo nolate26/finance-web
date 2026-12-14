@@ -126,6 +126,88 @@ async function upsertMarketSeries(name: MarketSeries, rows: Record<string, any>[
   };
 }
 
+// Series del deep-dive (companies_to_db.py). La fecha es la ETIQUETA del período (el
+// viernes de la semana o el fin de mes), aunque se corra a mitad de período: una corrida
+// del lunes 14-12 crea las filas del 18-12 y del 31-12 con el dato del 14-12. Por eso es
+// UPSERT que SOBRESCRIBE: con skipDuplicates la primera corrida del período congelaba
+// ese valor parcial para siempre. El script re-manda desde el inicio del mes de la última
+// carga. Las columnas date son DATE (sin hora). Una transacción por request.
+const COMPANY_SERIES = {
+  ValuationHistory: {
+    table: 'valuation_history', keys: [] as string[],
+    values: [
+      { field: 'peFwd',       column: '"peFwd"',       required: false },
+      { field: 'evEbitdaFwd', column: '"evEbitdaFwd"', required: false },
+      { field: 'pbv',         column: 'pbv',           required: false },
+      { field: 'roeFwd',      column: '"roeFwd"',      required: false },
+    ],
+  },
+  ConsensusEstimate: {
+    table: 'consensus_estimates', keys: ['metric', 'period'],
+    values: [{ field: 'value', column: 'value', required: true }],
+  },
+  PriceVsEarnings: {
+    table: 'price_vs_earnings', keys: [] as string[],
+    values: [
+      { field: 'pxLast', column: '"pxLast"', required: true },
+      { field: 'ni1bf',  column: 'ni1bf',    required: false },
+    ],
+  },
+} as const;
+type CompanySeries = keyof typeof COMPANY_SERIES;
+
+async function upsertCompanySeries(name: CompanySeries, rows: Record<string, any>[]) {
+  const cfg = COMPANY_SERIES[name];
+  const parsed = rows.map((r) => ({
+    // Ticker canónico (UPPER, ver withCanonicalTicker): los reads del deep-dive son exact-match.
+    ticker: r.ticker == null ? '' : normalizeTicker(String(r.ticker)),
+    date:   dayKey(r.date),
+    keys:   cfg.keys.map((k) => (r[k] == null ? '' : String(r[k]).trim())),
+    values: cfg.values.map((v) => numOrNull(r[v.field])),
+  }));
+  // Sin clave o sin un valor NOT NULL (consensus.value, pve.pxLast) la fila no se puede
+  // guardar: antes hacía fallar el createMany entero; ahora se descarta y se informa.
+  const ok = parsed.filter(
+    (r) => r.ticker && r.date && r.keys.every(Boolean) && cfg.values.every((v, i) => !v.required || r.values[i] !== null),
+  );
+  const valid = dedupeBy(ok, (r) => `${r.ticker}|${r.date}|${r.keys.join('|')}`);
+  const skipped = rows.length - ok.length;
+
+  const keyCols = ['ticker', 'date', ...cfg.keys].map((k) => `"${k}"`);
+  const valCols = cfg.values.map((v) => v.column);
+  const n = cfg.keys.length;
+  const aliases = ['t', 'd', ...cfg.keys.map((_, i) => `k${i}`), ...cfg.values.map((_, i) => `v${i}`)];
+  const casts = ['text[]', 'date[]', ...cfg.keys.map(() => 'text[]'), ...cfg.values.map(() => 'float8[]')];
+  const sql =
+    `INSERT INTO ${cfg.table} (${[...keyCols, ...valCols].join(', ')})
+     SELECT ${aliases.join(', ')}
+       FROM unnest(${casts.map((c, i) => `$${i + 1}::${c}`).join(', ')}) AS u(${aliases.join(', ')})
+     ON CONFLICT (${keyCols.join(', ')}) DO UPDATE SET ${valCols.map((c) => `${c} = EXCLUDED.${c}`).join(', ')}`;
+
+  const CHUNK = 10_000;
+  await prisma.$transaction(async (tx) => {
+    for (let i = 0; i < valid.length; i += CHUNK) {
+      const part = valid.slice(i, i + CHUNK);
+      await tx.$executeRawUnsafe(
+        sql,
+        part.map((r) => r.ticker),
+        part.map((r) => r.date),
+        ...Array.from({ length: n }, (_, k) => part.map((r) => r.keys[k])),
+        ...cfg.values.map((_, k) => part.map((r) => r.values[k])),
+      );
+    }
+  }, { timeout: 120_000 });
+
+  const dates = valid.map((r) => r.date as string).sort();
+  return {
+    success: true,
+    message: `${name}: ${valid.length} filas upsert (${dates[0] ?? '—'} → ${dates[dates.length - 1] ?? '—'})` +
+      (skipped ? `, ${skipped} descartadas (sin ticker, fecha, clave o valor obligatorio).` : '.'),
+    written: valid.length,
+    skipped,
+  };
+}
+
 // Tablas snapshot: cada corrida trae la foto COMPLETA → se reemplaza la tabla entera.
 // Todas las filas llevan el mismo snapshotDate (el front lee "la foto más reciente").
 // Un payload vacío no borra nada. Ojo: el script tiene que mandar cada snapshot en UN
@@ -453,15 +535,11 @@ export async function POST(request: Request) {
 
 
       // --- NUEVAS TABLAS: COMPANY DEEP DIVE ---
+      // Series por período (viernes / fin de mes): upsert que sobrescribe, ver COMPANY_SERIES.
       case 'ValuationHistory':
-        await prisma.valuationHistory.createMany({ data: withCanonicalTicker(rows), skipDuplicates: true });
-        break;
       case 'ConsensusEstimate':
-        await prisma.consensusEstimate.createMany({ data: withCanonicalTicker(rows), skipDuplicates: true });
-        break;
       case 'PriceVsEarnings':
-        await prisma.priceVsEarnings.createMany({ data: withCanonicalTicker(rows), skipDuplicates: true });
-        break;
+        return NextResponse.json(await upsertCompanySeries(table, rows));
       case 'ShortInterest':
         await prisma.shortInterest.createMany({ data: withCanonicalTicker(rows), skipDuplicates: true });
         break;

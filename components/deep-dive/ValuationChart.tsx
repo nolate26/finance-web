@@ -21,6 +21,7 @@ import { PATRIA, FONT_SECONDARY, seriesColor } from "@/lib/patriaTheme";
 import ComparablePicker, { MAX_COMPARABLES, type Comparable } from "./ComparablePicker";
 import { downloadExcel, type SheetDef } from "@/lib/exportExcel";
 import { Download } from "lucide-react";
+import { fmtIsoDay, isOpenPeriod } from "@/lib/periodLabel";
 
 type MetricKey  = "peFwd" | "evEbitdaFwd" | "pbv_vs_roe";
 
@@ -56,8 +57,11 @@ const COMPARABLE_COLORS = [PATRIA.orange, PATRIA.pink];
 const fmtX          = (v: number) => v.toFixed(2) + "x";
 const fmtPct        = (v: number) => (v * 100).toFixed(1) + "%";
 const fmtAxis       = (iso: string) => iso.slice(0, 4);
+// La fecha es el viernes de la semana (etiqueta del período). Si todavía no llega, el punto
+// es la semana en curso con el dato de la última corrida: se marca para que no parezca un
+// dato del futuro. Formato sin Date: new Date("2026-12-18") es UTC y en Chile mostraba el 17.
 const fmtTooltipDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("es-CL", { day: "2-digit", month: "2-digit", year: "numeric" });
+  fmtIsoDay(iso) + (isOpenPeriod(iso) ? " · semana en curso" : "");
 
 // ── Time filter ───────────────────────────────────────────────────────────────
 function filterByRange(data: ValuationPoint[], range: TimeRange): ValuationPoint[] {

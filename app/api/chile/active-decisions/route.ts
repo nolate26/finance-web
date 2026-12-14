@@ -92,13 +92,17 @@ export async function GET(request: NextRequest) {
       WHERE ${CHILE_FILTER}
     `);
 
-    // ── 3. Consenso NET_INCOME / EBITDA del año forward más cercano (latest) ──
+    // ── 3. Consenso NET_INCOME / EBITDA del año en curso (latest) ─────────────
+    // period >= año de hoy: sin ese filtro "ORDER BY period ASC" tomaba el año MÁS VIEJO
+    // cargado, y desde enero se habría quedado con el del año que terminó (congelado).
+    // Si la empresa no tiene el año en curso, cae al siguiente disponible.
     const consRows = await prisma.$queryRawUnsafe<ConsRow[]>(`
       SELECT DISTINCT ON (ce.ticker, ce.metric)
              ce.ticker AS tk, ce.metric AS metric, ce.value AS value
       FROM consensus_estimates ce
       JOIN empresas_industrias_v2 e ON e.ticker_bloomberg = ce.ticker
       WHERE ce.metric IN ('NET_INCOME', 'EBITDA') AND ${CHILE_FILTER}
+        AND ce.period ~ '^[0-9]{4}$' AND ce.period >= to_char(CURRENT_DATE, 'YYYY')
       ORDER BY ce.ticker, ce.metric, ce.period ASC, ce.date DESC
     `);
     const [{ asof }] = await prisma.$queryRawUnsafe<{ asof: Date | null }[]>(

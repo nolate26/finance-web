@@ -5,6 +5,7 @@ import { RefreshCw, TrendingDown, TrendingUp, Minus, RotateCcw } from "lucide-re
 import type { ADCompany, ADBand, ActiveDecisionsPayload } from "@/app/api/chile/active-decisions/route";
 import { PATRIA, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
 import { usePhone } from "@/lib/useBreakpoint";
+import { fmtIsoDay, isOpenPeriod } from "@/lib/periodLabel";
 
 // ── Tokens ───────────────────────────────────────────────────────────────────
 const TEXT1 = PATRIA.darkBlue;   // Regla 4
@@ -278,7 +279,12 @@ export default function ActiveDecisions() {
               ? <>precio implícito = <strong>P/E</strong> × (NET_INCOME / acciones), con NET_INCOME del consenso (año forward).</>
               : <>precio implícito = (<strong>EV/EBITDA</strong> × EBITDA − Deuda Neta) / acciones, con EBITDA del consenso y deuda neta del último balance de la ficha.</>}
             {" "}Comparamos el precio actual contra la banda <strong>±1σ</strong> del múltiplo histórico forward (10A).
-            {data.asOf ? ` Valuación al ${data.asOf}.` : ""}{priced && usdClp ? ` USDCLP ${usdClp.toFixed(0)}.` : ""}
+            {/* asOf es la etiqueta del viernes: si aún no llega, es la semana en curso con el dato de la última corrida. */}
+            {data.asOf
+              ? isOpenPeriod(data.asOf)
+                ? ` Valuación de la semana en curso (viernes ${fmtIsoDay(data.asOf)}), con el dato de la última carga.`
+                : ` Valuación al ${fmtIsoDay(data.asOf)}.`
+              : ""}{priced && usdClp ? ` USDCLP ${usdClp.toFixed(0)}.` : ""}
           </p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

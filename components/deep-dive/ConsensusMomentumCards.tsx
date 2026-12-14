@@ -3,6 +3,7 @@
 import { PATRIA } from "@/lib/patriaTheme";
 
 import { useMemo } from "react";
+import { currentConsensusYears } from "@/lib/periodLabel";
 import type { ConsensusPoint, TotalReturnSnap , PriceRange52wSnap} from "@/app/api/companies/[ticker]/route";
 
 
@@ -156,15 +157,13 @@ interface Props {
 
 export default function ConsensusMomentumCards({ data, totalReturn, priceRange }: Props) {
 
-  // Extract available calendar years from the data (e.g. "2026", "2027")
-  const availableYears = useMemo(() => {
-    const years = new Set<string>();
-    for (const row of data) {
-      const y = String(row.period).trim();
-      if (y && !isNaN(Number(y))) years.add(y);
-    }
-    return Array.from(years).sort();
-  }, [data]);
+  // Años vigentes: el actual y el siguiente según la fecha de hoy (no los fijos de la
+  // data). Desde enero el consenso del año que terminó queda congelado en la base y no
+  // debe aparecer como "momentum".
+  const availableYears = useMemo(
+    () => currentConsensusYears(data.map((row) => String(row.period).trim())),
+    [data],
+  );
 
   const cardData = useMemo(() => {
     const result: Record<string, Record<string, YearMomentum>> = {};

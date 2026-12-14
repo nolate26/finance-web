@@ -89,7 +89,13 @@ async function buildGlobal(): Promise<FreshnessItem[]> {
 
   const mDate = multiples._max.date ?? null;
   const cDate = consensus._max.date ?? null;
-  const bbgDate = mDate && cDate ? (mDate < cDate ? mDate : cDate) : (mDate ?? cDate);
+  const bbgLabel = mDate && cDate ? (mDate < cDate ? mDate : cDate) : (mDate ?? cDate);
+  // valuation_history / consensus_estimates guardan la ETIQUETA del período (viernes o fin
+  // de mes), que en la semana en curso es futura. No hay fecha de corrida en la base: si la
+  // etiqueta es futura, la carga fue en esta semana → se muestra hoy (error ≤ 6 días, muy
+  // por debajo de los umbrales de 14/30).
+  const now = new Date();
+  const bbgDate = bbgLabel && bbgLabel > now ? now : bbgLabel;
 
   return [
     item("prices", "Prices", null,

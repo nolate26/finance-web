@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import type { PriceEarningsPoint, ConsensusPoint } from "@/app/api/companies/[ticker]/route";
 import { FONT_SECONDARY, sentimentColor, seriesColor } from "@/lib/patriaTheme";
+import { currentConsensusYears } from "@/lib/periodLabel";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -35,20 +36,14 @@ interface EarningsMetricCfg {
   color: string;
 }
 
-// Static list — year pills are only shown when that year exists in the data
+// Pills: Blended + los años de consenso vigentes (año en curso y el siguiente según la
+// fecha de hoy, ver currentConsensusYears). Antes era una lista fija 2025–2028.
 // Un color distinto por año: se comparan entre sí, así que recorren el orden
 // de priorización del manual sobre fondo claro.
 // La línea de precio se reserva el slot 0 (dark-blue) por ser la serie ancla,
 // así que las métricas de utilidad arrancan en el 1.
 const PRICE_COLOR = seriesColor(0);
-
-const ALL_EARNINGS_METRICS: EarningsMetricCfg[] = [
-  { key: "ni1bf", label: "Blended", color: seriesColor(1) },
-  { key: "2025",  label: "2025",    color: seriesColor(2) },
-  { key: "2026",  label: "2026",    color: seriesColor(3) },
-  { key: "2027",  label: "2027",    color: seriesColor(4) },
-  { key: "2028",  label: "2028",    color: seriesColor(5) },
-];
+const BLENDED_METRIC: EarningsMetricCfg = { key: "ni1bf", label: "Blended", color: seriesColor(1) };
 
 // DB alias normalisation (mirrors ConsensusChart)
 const ALIASES: Record<string, string> = {
@@ -323,23 +318,22 @@ export default function PriceEarningsChart({ data, consensus }: Props) {
     return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
   }, [data, consensus]);
 
-  // 2. Year keys that actually have data in the consensus feed
-  const availableYears = useMemo(() => {
-    const years = new Set<string>();
-    for (const r of consensus) {
-      const normalised = ALIASES[r.metric.toUpperCase()] ?? null;
-      if (normalised !== "NET_INCOME") continue;
-      const year = String(r.period).trim();
-      if (year && !isNaN(Number(year))) years.add(year);
-    }
-    return Array.from(years).sort();
-  }, [consensus]);
-
-  // 3. Selector pills = Blended + available years (only those in the static config)
-  const earningsMetrics: EarningsMetricCfg[] = useMemo(
-    () => ALL_EARNINGS_METRICS.filter(
-      (m) => m.key === "ni1bf" || availableYears.includes(m.key)
+  // 2. Años vigentes (actual y siguiente) que tienen NET_INCOME en el consenso
+  const availableYears = useMemo(
+    () => currentConsensusYears(
+      consensus
+        .filter((r) => (ALIASES[r.metric.toUpperCase()] ?? null) === "NET_INCOME")
+        .map((r) => String(r.period).trim()),
     ),
+    [consensus]
+  );
+
+  // 3. Selector pills = Blended + años vigentes
+  const earningsMetrics: EarningsMetricCfg[] = useMemo(
+    () => [
+      BLENDED_METRIC,
+      ...availableYears.map((y, i) => ({ key: y, label: y, color: seriesColor(2 + i) })),
+    ],
     [availableYears]
   );
 
