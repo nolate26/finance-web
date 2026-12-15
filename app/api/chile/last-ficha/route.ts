@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeTicker } from "@/lib/issuer";
 import { normBBG } from "@/lib/bbg";
 import { parseRegion, loadMaestraByTicker } from "@/lib/region";
-import { isBlankKpi, kpiIndent, kpiIsPct, kpiLabel } from "@/lib/fichaKpi";
+import { isBlankKpi, kpiFmt, kpiIndent, kpiLabel } from "@/lib/fichaKpi";
 
 export const dynamic = "force-dynamic";
 
@@ -495,14 +495,14 @@ export async function GET(request: NextRequest) {
       if (!kpiSecs.has(r.section)) kpiSecs.set(r.section, new Map());
       kpiSecs.get(r.section)!.set(r.kpi, r.kpiOrder);
     }
-    // Nombre: "%" → porcentaje (sólo eso; ni la sección ni palabras como "margin"), "(_)" →
+    // Nombre: "(x)" → múltiplo, "%" → porcentaje (ni la sección ni palabras como "margin"), "(_)" →
     // un nivel más de sangría (no se muestra), "(blank)" → fila vacía. Ver lib/fichaKpi.
     for (const [section, kpis] of kpiSecs) {
       const rows = [...kpis.entries()].sort((a, b) => a[1] - b[1]).map(([line]) =>
         isBlankKpi(line)
           ? makeRow({ source: "kpi", section, line, kind: "blank", fmt: "dec", computed: false }, () => null)
           : makeRow(
-            { source: "kpi", section, line, label: kpiLabel(line), kind: "value", fmt: kpiIsPct(line) ? "pct" : "dec",
+            { source: "kpi", section, line, label: kpiLabel(line), kind: "value", fmt: kpiFmt(line),
               computed: false, indent: true, level: 1 + kpiIndent(line) },
             (c) => kpiVals.get(`${section}|${line}|${pk(c)}`) ?? null,
           ));
