@@ -23,7 +23,8 @@ export interface PdfRow {
   comment?: string;         // texto de la columna de la derecha
   bold?: boolean;
   indent?: boolean;         // sub-línea celeste
-  band?: boolean;           // banda CFO / CFI / CFF
+  level?: number;           // niveles de sangría sin fondo (KPIs con "(_)"); sin él, indent = 1
+  band?: boolean;          // banda CFO / CFI / CFF
   ruleTop?: boolean;        // raya de subtotal
 }
 export interface LastFichaPdfInput {
@@ -101,7 +102,7 @@ export async function downloadLastFichaPdf(inp: LastFichaPdfInput): Promise<void
       return [{ content: r.label, colSpan: nData + 2, styles: { ...base, halign: "left" } }];
     }
     return [
-      { content: r.label, styles: { ...base, halign: "left", cellPadding: { top: 1.5, bottom: 1.5, left: r.indent ? 12 : 4, right: 4 } } },
+      { content: r.label, styles: { ...base, halign: "left", cellPadding: { top: 1.5, bottom: 1.5, left: 4 + 8 * (r.level ?? (r.indent ? 1 : 0)), right: 4 } } },
       ...(r.cells ?? []).map((c) => {
         const color = toneColor(c.tone);
         return { content: c.text, styles: { ...base, halign: "right", ...(color ? { textColor: color } : {}), ...(c.tone === "marked" ? { fontStyle: "bold" } : {}) } };

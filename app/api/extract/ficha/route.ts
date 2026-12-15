@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normBBG } from "@/lib/bbg";
+import { isBlankKpi } from "@/lib/fichaKpi";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +80,7 @@ export async function GET() {
         .sort((a, b) => secIdx(a.section) - secIdx(b.section) || a.ord - b.ord)
         .map((l) => ({ key: lineKey("statement", l.section, l.line), source: "statement" as const, section: l.section, line: l.line, order: l.ord })),
       ...kpiLines
+        .filter((l) => !isBlankKpi(l.line)) // separadores "(blank)" de la hoja
         .sort((a, b) => a.section.localeCompare(b.section) || a.ord - b.ord)
         .map((l) => ({ key: lineKey("kpi", l.section, l.line), source: "kpi" as const, section: l.section, line: l.line, order: l.ord })),
     ];
@@ -128,7 +130,7 @@ export async function POST(request: Request) {
       });
     };
     for (const r of st) push(r, "statement", r.section, r.line, r.lineOrder);
-    for (const r of kp) push(r, "kpi", r.section, r.kpi, r.kpiOrder);
+    for (const r of kp) if (!isBlankKpi(r.kpi)) push(r, "kpi", r.section, r.kpi, r.kpiOrder);
 
     const SECTION_ORDER = ["Income Statement", "Balance Sheet", "Cash Flow"];
     const secIdx = (s: string) => { const i = SECTION_ORDER.indexOf(s); return i < 0 ? 99 : i; };

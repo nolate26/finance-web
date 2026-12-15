@@ -267,7 +267,11 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
             notes.push(`• ${c.label}: ${cm.comment}`);
             return { ...out, tone: "marked" as const };
           });
-          rows.push({ kind: "value", label: r.line, cells, comment: notes.join("\n"), bold: r.bold, indent: r.indent && r.source === "statement", band: r.band, ruleTop: r.borderTop });
+          rows.push({
+            kind: "value", label: r.label ?? r.line, cells, comment: notes.join("\n"), bold: r.bold,
+            indent: r.indent && r.source === "statement", level: r.source === "kpi" ? (r.level ?? 1) - 1 : undefined,
+            band: r.band, ruleTop: r.borderTop,
+          });
         }
       });
       const main = docs?.find((d) => !d.multi) ?? null;
@@ -291,7 +295,7 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
     const c = comments.get(ckey(r.source, r.section, r.line, target));
     return (
       <button onClick={() => setEditor({ row: r, target, label, value: text })}
-        title={c ? `${c.comment}\n— ${who(c.updatedBy)} · ${fmtDate(c.updatedAt)}` : `Marcar y comentar ${r.line} · ${label}`}
+        title={c ? `${c.comment}\n— ${who(c.updatedBy)} · ${fmtDate(c.updatedAt)}` : `Marcar y comentar ${r.label ?? r.line} · ${label}`}
         style={{
           font: "inherit", fontVariantNumeric: "tabular-nums", fontWeight: c ? 700 : "inherit", color, cursor: "pointer",
           background: c ? RING_BG : "transparent", border: `1.5px solid ${c ? RING : "transparent"}`, borderRadius: 999,
@@ -354,9 +358,9 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
     const col = (v: number | null) => (v == null ? NM_TEXT : TEXT1);
     return (
       <tr key={rk}>
-        <td style={{ ...cell, ...stickyLeft, textAlign: "left", paddingLeft: r.indent ? 22 : 6, whiteSpace: isPhone ? "normal" : "nowrap", minWidth: isPhone ? 120 : 210, maxWidth: isPhone ? 150 : undefined }}
+        <td style={{ ...cell, ...stickyLeft, textAlign: "left", paddingLeft: 6 + 16 * (r.level ?? (r.indent ? 1 : 0)), whiteSpace: isPhone ? "normal" : "nowrap", minWidth: isPhone ? 120 : 210, maxWidth: isPhone ? 150 : undefined }}
           title={r.computed ? "Calculado a partir de las líneas de la ficha" : undefined}>
-          {r.line}
+          {r.label ?? r.line}
           {isPhone && phoneView !== "var" && lineC && <MessageSquare size={10} color={RING} style={{ marginLeft: 4, verticalAlign: "middle" }} />}
         </td>
         {blocks.map((b, bi) => (
@@ -549,7 +553,7 @@ export default function LastFicha({ initialTicker = null, region = "chile" }: { 
 
       {editor && data && (
         <CommentEditor
-          title={editor.target === "line" ? editor.row.line : `${editor.row.line} · ${editor.label}`}
+          title={editor.target === "line" ? (editor.row.label ?? editor.row.line) : `${editor.row.label ?? editor.row.line} · ${editor.label}`}
           subtitle={editor.target === "line" ? `${editor.row.section} · ${data.base.label}` : `${editor.row.section} · valor: ${editor.value}`}
           placeholder={editor.target === "line" ? "Comentario sobre esta línea…" : "¿Qué explica este número?"}
           initial={comments.get(ckey(editor.row.source, editor.row.section, editor.row.line, editor.target))}

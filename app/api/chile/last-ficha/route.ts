@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeTicker } from "@/lib/issuer";
 import { normBBG } from "@/lib/bbg";
 import { parseRegion, loadMaestraByTicker } from "@/lib/region";
+import { isBlankKpi, kpiIndent, kpiIsPct, kpiLabel } from "@/lib/fichaKpi";
 
 export const dynamic = "force-dynamic";
 
@@ -49,10 +50,12 @@ export interface LastFichaRow {
   source: "statement" | "kpi";
   section: string;
   line: string;
-  kind: "value" | "blank";       // blank = fila separadora vacía de la plantilla
+  label?: string;                // lo que se muestra si difiere de `line` (KPIs: sin los "(_)")
+  kind: "value" | "blank";       // blank = fila separadora vacía (plantilla o "(blank)" en KPIs)
   fmt: LastFichaFmt;
   computed: boolean;             // calculada acá, no viene de la hoja
   indent?: boolean;              // sub-línea (COGS, SG&A…): sangría + fondo celeste
+  level?: number;                // niveles de sangría (KPIs: 1 + cantidad de "(_)"); sin él, indent = 1
   bold?: boolean;
   borderTop?: boolean;           // subtotal: raya arriba
   borderBottom?: boolean;
@@ -112,8 +115,8 @@ const N_QUARTERS = 5;
 const qLabel = (fy: number, q: number) => `${q}Q${String(fy).slice(2)}`;
 const qIdx = (fy: number, q: number) => fy * 4 + (q - 1);
 
-// Ratios subidos (KPIs y "Otros datos"): se detectan por el nombre de la línea o de la
-// sección ("Unit Cases Growth (YoY)"). Palabras completas: "Corporate" contiene "rate".
+// Ratios de "Otros datos" (líneas de los estados fuera de la plantilla): por el nombre.
+// Palabras completas: "Corporate" contiene "rate". Los KPIs NO usan esto: sólo "%" (lib/fichaKpi).
 const PCT_RE = /\b(margin|margen|rate|tasa|growth|crecimiento|yoy|qoq|payout|roe|roic)\b|%/i;
 
 // ── Columnas y acceso a valores ─────────────────────────────────────────────────
@@ -492,11 +495,17 @@ export async function GET(request: NextRequest) {
       if (!kpiSecs.has(r.section)) kpiSecs.set(r.section, new Map());
       kpiSecs.get(r.section)!.set(r.kpi, r.kpiOrder);
     }
+    // Nombre: "%" → porcentaje (sólo eso; ni la sección ni palabras como "margin"), "(_)" →
+    // un nivel más de sangría (no se muestra), "(blank)" → fila vacía. Ver lib/fichaKpi.
     for (const [section, kpis] of kpiSecs) {
-      const rows = [...kpis.entries()].sort((a, b) => a[1] - b[1]).map(([line]) => makeRow(
-        { source: "kpi", section, line, kind: "value", fmt: PCT_RE.test(line) || PCT_RE.test(section) ? "pct" : "dec", computed: false, indent: true },
-        (c) => kpiVals.get(`${section}|${line}|${pk(c)}`) ?? null,
-      ));
+      const rows = [...kpis.entries()].sort((a, b) => a[1] - b[1]).map(([line]) =>
+        isBlankKpi(line)
+          ? makeRow({ source: "kpi", section, line, kind: "blank", fmt: "dec", computed: false }, () => null)
+          : makeRow(
+            { source: "kpi", section, line, label: kpiLabel(line), kind: "value", fmt: kpiIsPct(line) ? "pct" : "dec",
+              computed: false, indent: true, level: 1 + kpiIndent(line) },
+            (c) => kpiVals.get(`${section}|${line}|${pk(c)}`) ?? null,
+          ));
       sections.push({ source: "kpi", section, title: "KPIs", rows });
     }
     if (others.length) sections.push({ source: "statement", section: "Otros", title: "Otros datos de la ficha", rows: others });

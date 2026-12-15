@@ -16,8 +16,9 @@ import { missingFromMaster, masterMissingMessage } from '@/lib/masterTickers';
 // kind = "bank" escribe en bank_ficha_statements / bank_ficha_kpis: mismas columnas y reglas,
 // tablas aparte para que las líneas de bancos no entren a Stock Selection ni a Resumen.
 //
-// Siempre UPSERT por la clave única: reenviar la misma planilla pisa valores, no duplica,
-// y lo que dejó de venir NO se borra. Todo en una transacción: o entra todo o nada.
+// Estados: UPSERT por la clave única: reenviar la misma planilla pisa valores, no duplica,
+// y lo que dejó de venir NO se borra (los nombres son fijos). KPIs: reemplazo, la hoja manda
+// (ver kpiScope en POST). Todo en una transacción: o entra todo o nada.
 
 const SECTIONS = ['Income Statement', 'Balance Sheet', 'Cash Flow'] as const;
 
@@ -272,10 +273,36 @@ export async function POST(request: Request) {
       .map((t) => ({ t, tickers: [...new Set([...statements, ...kpis].filter((r) => r.periodType === t).map((r) => r.ticker))] }))
       .filter((x) => x.tickers.length);
 
+    // KPIs: la hoja manda. Por compañía subida se borra, antes de insertar:
+    //   · todo KPI de los períodos que trae la planilla (renombrados o vaciados no sobreviven), y
+    //   · todo KPI (sección + nombre) que ya no viene, en cualquier período, también los
+    //     trimestres viejos que la hoja ya no muestra.
+    // Los períodos viejos de los KPIs que siguen en la hoja se conservan. Sin KPIs en la
+    // planilla se borran todos los de la compañía.
+    const kpiScope = [...new Set([...statements, ...kpis].map((r) => r.ticker))].map((ticker) => {
+      const mine = [...statements, ...kpis].filter((r) => r.ticker === ticker);
+      const periods = [...new Map(mine.map((r) => [`${r.periodType}|${r.year}|${r.quarter}`, r])).values()];
+      const names = [...new Map(kpis.filter((r) => r.ticker === ticker).map((r) => [`${r.section}|${r.kpi}`, r])).values()];
+      return { ticker, periods, names };
+    });
+
     await prisma.$transaction(async (tx) => {
       for (const { t, tickers } of replaced) {
         await tx.$executeRaw`DELETE FROM ${TABLES[kind].st} WHERE period_type = ${t} AND ticker IN (${Prisma.join(tickers)})`;
         await tx.$executeRaw`DELETE FROM ${TABLES[kind].kp} WHERE period_type = ${t} AND ticker IN (${Prisma.join(tickers)})`;
+      }
+      for (const { ticker, periods, names } of kpiScope) {
+        if (names.length === 0) {
+          await tx.$executeRaw`DELETE FROM ${TABLES[kind].kp} WHERE ticker = ${ticker}`;
+          continue;
+        }
+        const periodList = Prisma.join(periods.map((p) => Prisma.sql`(${p.periodType}, ${p.year}::int, ${p.quarter}::int)`));
+        const nameList = Prisma.join(names.map((n) => Prisma.sql`(${n.section}, ${n.kpi})`));
+        await tx.$executeRaw`
+          DELETE FROM ${TABLES[kind].kp}
+          WHERE ticker = ${ticker}
+            AND ((period_type, year, quarter) IN (VALUES ${periodList})
+                 OR (section, kpi) NOT IN (VALUES ${nameList}))`;
       }
       await upsertStatements(tx, kind, statements);
       await upsertKpis(tx, kind, kpis);
