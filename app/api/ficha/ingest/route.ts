@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { normalizeTicker } from '@/lib/issuer';
 import { missingFromMaster, masterMissingMessage } from '@/lib/masterTickers';
+import { notify } from '@/lib/notify';
 
 // Ingest de la hoja "Send Ficha" (macro SubirFicha). Mismo criterio que /api/ingest:
 // sin sesión (la macro no manda cookie; la ruta queda fuera del matcher del middleware).
@@ -307,6 +308,19 @@ export async function POST(request: Request) {
       await upsertStatements(tx, kind, statements);
       await upsertKpis(tx, kind, kpis);
     }, { timeout: 20_000 });
+
+    // Aviso al grupo de Telegram de modelos, en cada subida (fire-and-forget: corre después
+    // de responder y un error de Telegram no afecta la carga).
+    for (const { ticker } of kpiScope) {
+      const qs = [...statements, ...kpis].filter((r) => r.ticker === ticker && r.periodType === 'Q');
+      const last = qs.reduce<(typeof qs)[number] | null>((m, r) => (!m || r.year * 4 + r.quarter > m.year * 4 + m.quarter ? r : m), null);
+      notify({
+        kind: 'ficha',
+        fichaType: kind,
+        ticker,
+        lastQuarter: last ? `${last.quarter}Q${String(last.year).slice(2)}` : null,
+      });
+    }
 
     return NextResponse.json({ kind, statements: statements.length, kpis: kpis.length });
   } catch (error) {

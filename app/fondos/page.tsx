@@ -440,6 +440,7 @@ export default function FondosPage() {
                 benchmark={fondoData.benchmark}
                 hasBenchmark={fondoData.hasBenchmark ?? true}
                 fundName={selectedFundName}
+                date={selectedMeta?.date}
               />
             </>
           )}

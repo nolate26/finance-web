@@ -1,9 +1,11 @@
 import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normRecc, reccChanged, reccDirection, thesisChanged, tpChanged } from "@/lib/reccChange";
+import { regionOfCountry } from "@/lib/region";
 
 // Avisos del Research Hub por Telegram. Un bot publica en dos grupos:
 //   · "model"        → TELEGRAM_CHAT_MODELS: entra un modelo nuevo por /api/ingest (compañía o banco).
+//   · "ficha"        → TELEGRAM_CHAT_MODELS: se sube una ficha por /api/ficha/ingest (cada subida).
 //   · "task_created" → TELEGRAM_CHAT_TASKS:  se crea una tarea en Planning (🟦).
 //   · "task_done"    → TELEGRAM_CHAT_TASKS:  una tarea de Planning pasa a done (🟩).
 //   · "calendar_updated" → TELEGRAM_CHAT_TASKS: el admin guarda cambios del calendario (🟧).
@@ -25,6 +27,13 @@ export interface CalendarChange {
 }
 
 export type NotifyEvent =
+  | {
+      kind:       "ficha";
+      fichaType:  "company" | "bank";
+      ticker:     string;
+      /** Último trimestre de la hoja ("3Q26"); null si no trae trimestres. */
+      lastQuarter: string | null;
+    }
   | {
       kind:     "calendar_updated";
       /** Vacío = sólo se reordenaron actividades dentro de un día. */
@@ -83,13 +92,14 @@ export function notify(event: NotifyEvent): void {
 
 async function send(event: NotifyEvent): Promise<void> {
   const token  = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = event.kind === "model" ? process.env.TELEGRAM_CHAT_MODELS : process.env.TELEGRAM_CHAT_TASKS;
+  const chatId = event.kind === "model" || event.kind === "ficha" ? process.env.TELEGRAM_CHAT_MODELS : process.env.TELEGRAM_CHAT_TASKS;
   if (!token || !chatId) {
     console.warn(`[notify] falta TELEGRAM_BOT_TOKEN o el chat de "${event.kind}": no se envía`);
     return;
   }
 
   const text = event.kind === "model"            ? await modelMessage(event)
+             : event.kind === "ficha"            ? await fichaMessage(event)
              : event.kind === "task_created"     ? await taskCreatedMessage(event)
              : event.kind === "calendar_updated" ? calendarMessage(event)
              :                                     await taskMessage(event);
@@ -188,6 +198,28 @@ async function modelMessage(e: ModelEvent): Promise<string> {
     revision ? "Estimates: unchanged (rating / TP / thesis revision)" : null,
     thesis ? `\n${newThesis && prev ? "<b>New thesis</b>\n" : ""}<i>${esc(thesis)}</i>` : null,
     links  ? `\n${links}` : null,
+  ].filter((l) => l !== null).join("\n");
+}
+
+type FichaEvent = Extract<NotifyEvent, { kind: "ficha" }>;
+
+async function fichaMessage(e: FichaEvent): Promise<string> {
+  const company = await prisma.empresasIndustriasV2.findFirst({
+    where:  { tickerBloomberg: e.ticker },
+    select: { nombreLatam: true, countryRisk: true },
+  });
+  const ticker = e.ticker.replace(/ EQUITY$/i, "");
+  // Last Ficha vive en /chile o /latam según el país de la maestra (lib/region).
+  const page = regionOfCountry(company?.countryRisk) === "latam" ? "/latam" : "/chile";
+  const app  = appUrl(`${page}?tab=last-ficha&ticker=${encodeURIComponent(e.ticker)}`);
+
+  return [
+    `📋 <b>${headline("FICHA UPDATE", ticker, e.lastQuarter)}</b>`,
+    company?.nombreLatam ? esc(company.nombreLatam) : null,
+    "",
+    field("Type",         e.fichaType === "bank" ? "Bank" : "Company"),
+    field("Last quarter", e.lastQuarter),
+    app ? `\n<a href="${esc(app)}">View Last Ficha</a>` : null,
   ].filter((l) => l !== null).join("\n");
 }
 

@@ -4,6 +4,25 @@ import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { BORDER, FONT_PRIMARY, NUM, PATRIA, SURFACE, TEXT, sentimentColor } from "@/lib/patriaTheme";
 import type { BzAttributionResponse, BzPeriod, BzRankRow } from "@/app/api/fondos/attribution-bz/route";
+import ExportButtons from "@/components/ExportButtons";
+import type { SheetDef } from "@/lib/exportExcel";
+
+/** Una hoja por período: sectores, y debajo los 10 best y 10 worst lado a lado. */
+function periodSheet(name: string, p: BzPeriod, diffLabel: string): SheetDef {
+  const round = (v: number | null) => (v === null ? null : Math.round(v * 10) / 10);
+  const rows: (string | number | null)[][] = p.sectors.map((s) => [s.label, round(s.officialBps), round(s.ibovBps), round(s.diffBps)]);
+  rows.push([]);
+  rows.push(["10 Best___section", "P&L Bps"]);
+  rows.push(...p.best.map((r) => [r.label, round(r.bps)]));
+  rows.push([]);
+  rows.push(["10 Worst___section", "P&L Bps"]);
+  rows.push(...p.worst.map((r) => [r.label, round(r.bps)]));
+  return {
+    name,
+    headers: ["Setor", "P&L Oficial (bps)", "P&L Ibovespa Calc (bps)", `${diffLabel} (bps)`],
+    rows,
+  };
+}
 
 interface Props {
   fundId: string;
@@ -171,6 +190,15 @@ export default function BrazilAttribution({ fundId, displayName, diffLabel }: Pr
           ))}
         </select>
         <span className="text-xs" style={{ color: TEXT.muted }}>P&amp;L in basis points (bps)</span>
+        <ExportButtons
+          sheets={() => [
+            periodSheet("Mes", data.mtd, diffLabel),
+            periodSheet("Ano", data.ytd, diffLabel),
+          ]}
+          filename={`attribution_${displayName.replace(/\s+/g, "_")}_${data.date}`}
+          excelOnly
+          style={{ marginLeft: "auto" }}
+        />
       </div>
 
       {/* Mes y año lado a lado, como en el Excel; apilados bajo 1280px. */}

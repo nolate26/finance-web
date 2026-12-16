@@ -4,6 +4,8 @@ import { PATRIA, FONT_SECONDARY } from "@/lib/patriaTheme";
 
 import { useEffect, useState, useMemo } from "react";
 import { usePhone } from "@/lib/useBreakpoint";
+import ExportButtons from "@/components/ExportButtons";
+import type { SheetDef } from "@/lib/exportExcel";
 import {
   LineChart,
   Line,
@@ -166,6 +168,15 @@ interface ColDef {
   right: boolean;
   mono: boolean;
   sortKey?: SortableKey;
+  /** Valor para el Excel: número crudo (los % ya multiplicados por 100). */
+  exportValue: (r: NRow) => string | number | null;
+  /** true = el Excel lleva "(%)" en el encabezado. */
+  isPct?: boolean;
+}
+
+/** Decimal → puntos porcentuales para el Excel (0.0523 → 5.23), sin ruido de float. */
+function toPctPts(v: number | null): number | null {
+  return v === null ? null : Math.round(v * 1e6) / 1e4;
 }
 
 function pctColDef(
@@ -180,6 +191,8 @@ function pctColDef(
     right: true,
     mono: true,
     sortKey,
+    exportValue: (r) => toPctPts(getValue(r)),
+    isPct: true,
   };
 }
 
@@ -188,7 +201,8 @@ function plainColDef(
   label: string,
   getValue: (r: NRow) => number | null,
   fmt: (v: number | null) => string,
-  sortKey: SortableKey
+  sortKey: SortableKey,
+  isPct = false
 ): ColDef {
   return {
     label,
@@ -197,11 +211,14 @@ function plainColDef(
     right: true,
     mono: true,
     sortKey,
+    exportValue: (r) => (isPct ? toPctPts(getValue(r)) : getValue(r)),
+    isPct,
   };
 }
 
 const MANAGER_COL: ColDef = {
   label: "MANAGER",
+  exportValue: (r) => r.manager || null,
   textValue: (r) => r.manager || "—",
   color: (r) => (r.manager ? "rgba(13,13,56,0.62)" : "rgba(13,13,56,0.28)"),
   right: false,
@@ -230,7 +247,7 @@ const SINCE_INCEP_COLS: ColDef[] = [
 
 const AUM_COL = plainColDef("AUM ($MM)", (r) => r.aum, fmtAum, "aum");
 const SHARPE_COL = plainColDef("SHARPE", (r) => r.sharpe, fmtSharpe, "sharpe");
-const FEE_COL = plainColDef("MGMT FEE", (r) => r.mgmtFee, fmtFee, "mgmtFee");
+const FEE_COL = plainColDef("MGMT FEE", (r) => r.mgmtFee, fmtFee, "mgmtFee", true);
 
 const STANDARD_COLS: ColDef[] = [
   MANAGER_COL,
@@ -247,7 +264,7 @@ const EXTENDED_COLS: ColDef[] = [
   AUM_COL,
   ...PERIOD_COLS,
   ...SINCE_INCEP_COLS,
-  plainColDef("SIGMA", (r) => r.sigma, (v) => fmtPct(v), "sigma"),
+  plainColDef("SIGMA", (r) => r.sigma, (v) => fmtPct(v), "sigma", true),
   SHARPE_COL,
   pctColDef("ALPHA", (r) => r.alpha, "alpha"),
   plainColDef("BETA", (r) => r.beta, fmtSharpe, "beta"),
@@ -549,6 +566,34 @@ export default function ReturnsDashboard({ query, fundDisplayName, fundKey, colu
     });
   }
 
+  // ── Excel: la tabla tal como se ve (filtros + orden, todas las columnas aunque
+  // el teléfono muestre un bloque) y la serie del gráfico (YTD o alfa).
+  function buildSheets(): SheetDef[] {
+    const header = (c: ColDef) => (c.isPct ? `${c.label} (%)` : c.label);
+    const tableRows: (string | number | null)[][] = [];
+    for (const g of visibleGroups) {
+      tableRows.push([`${g}___section`]);
+      for (const r of processedGrouped.get(g) ?? []) {
+        tableRows.push([r.fund, ...ALL_COLS.map((c) => c.exportValue(r))]);
+      }
+    }
+    const sheets: SheetDef[] = [
+      { name: "Returns", headers: ["FUND", ...ALL_COLS.map(header)], rows: tableRows },
+    ];
+    if (chartData.length > 0 && chartLines.length > 0) {
+      sheets.push({
+        name: showAlpha ? "YTD Alpha (%)" : "YTD Weekly (%)",
+        headers: ["Date", ...chartLines.map((f) => (showAlpha ? `${f} − ${activeBenchmark}` : f))],
+        rows: chartData.map((p) => [
+          p.date,
+          ...chartLines.map((f) => (typeof p[f] === "number" ? toPctPts(p[f] as number) : null)),
+        ]),
+      });
+    }
+    return sheets;
+  }
+  const exportFile = `returns_${fundDisplayName.replace(/\s+/g, "_")}_${reportDate || "latest"}`;
+
   function sortIndicator(key?: SortableKey) {
     if (!key || sortConfig?.key !== key) {
       return <span style={{ opacity: 0.25, marginLeft: 3, fontSize: 9 }}>⇅</span>;
@@ -571,6 +616,8 @@ export default function ReturnsDashboard({ query, fundDisplayName, fundKey, colu
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 8,
         }}
       >
         <span style={{ fontSize: 11, fontWeight: 600, color: "rgba(13,13,56,0.62)", letterSpacing: "0.08em" }}>
@@ -595,6 +642,7 @@ export default function ReturnsDashboard({ query, fundDisplayName, fundKey, colu
           {reportDate && (
             <span style={{ fontSize: 10, color: "rgba(13,13,56,0.62)", fontWeight: 500, letterSpacing: "0.04em" }}>as of {reportDate}</span>
           )}
+          <ExportButtons sheets={buildSheets} filename={exportFile} excelOnly />
         </div>
       </div>
 

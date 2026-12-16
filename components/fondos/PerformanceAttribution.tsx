@@ -20,6 +20,13 @@ import {
   ReferenceLine,
 } from "recharts";
 import type { AttributionRow, HistoryPoint } from "@/app/api/fondos/attribution/route";
+import ExportButtons from "@/components/ExportButtons";
+import type { SheetDef } from "@/lib/exportExcel";
+
+/** Decimal → puntos porcentuales para el Excel (0.0523 → 5.23), sin ruido de float. */
+function toPctPts(v: number | null): number | null {
+  return v === null ? null : Math.round(v * 1e6) / 1e4;
+}
 
 interface ApiResponse {
   fund: string;
@@ -432,6 +439,30 @@ export default function PerformanceAttribution({ fundId, displayName }: Props) {
     return b.totalEffect - a.totalEffect;
   });
 
+  // Excel: el período actual (mismo orden que la tabla) + la historia de cada papel.
+  const buildSheets = (): SheetDef[] => [
+    {
+      name: "Attribution",
+      headers: [
+        "Security", "Fund Wt (%)", "Δ Weight (%)", "Bench Wt (%)", "Active Wt (%)",
+        "Alloc Eff (%)", "Select Eff (%)", "Total Eff (%)", "Δ Total Eff (%)",
+      ],
+      rows: sorted.map((r) => [
+        r.security,
+        toPctPts(r.fundWeight), toPctPts(r.deltaWeight), toPctPts(r.benchWeight), toPctPts(r.activeWeight),
+        toPctPts(r.allocEffect), toPctPts(r.selectEffect), toPctPts(r.totalEffect), toPctPts(r.deltaTotalEffect),
+      ]),
+    },
+    {
+      name: "History",
+      headers: ["Security", "Date", "Fund Wt (%)", "Total Eff (%)"],
+      rows: sorted.flatMap((r) =>
+        (data.history[r.security] ?? []).map((h) => [r.security, h.date, toPctPts(h.weight), toPctPts(h.totalEffect)])
+      ),
+    },
+  ];
+  const exportFile = `attribution_${displayName.replace(/\s+/g, "_")}_${data.currentDate}`;
+
   return (
     <div className="card" style={{ overflow: "hidden", padding: 0 }}>
 
@@ -498,6 +529,9 @@ export default function PerformanceAttribution({ fundId, displayName }: Props) {
               </button>
             ))}
           </div>
+
+          <ExportButtons sheets={buildSheets} filename={exportFile} excelOnly />
+
         </div>
       </div>
 

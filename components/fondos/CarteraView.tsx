@@ -3,6 +3,8 @@
 import { PATRIA } from "@/lib/patriaTheme";
 
 import { useState, useMemo } from "react";
+import ExportButtons from "@/components/ExportButtons";
+import type { SheetDef } from "@/lib/exportExcel";
 import {
   BarChart,
   Bar,
@@ -43,6 +45,13 @@ interface Props {
   // benchmark ni active weight, y el gráfico de sectores en peso del fondo.
   hasBenchmark?: boolean;
   fundName?: string;
+  /** Fecha de la cartera (YYYY-MM-DD), para el nombre del Excel. */
+  date?: string;
+}
+
+/** Decimal → puntos porcentuales para el Excel (0.0523 → 5.23), sin ruido de float. */
+function toPctPts(v: number | null): number | null {
+  return v === null ? null : Math.round(v * 1e6) / 1e4;
 }
 
 type SortCol = "company" | "sector" | "portfolioPct" | "benchmarkPct" | "overweight" | "sectorWeight" | "delta1W" | "delta1M";
@@ -588,6 +597,8 @@ export default function CarteraView({
   cartera,
   benchmark,
   hasBenchmark = true,
+  fundName,
+  date,
 }: Props) {
   const [selectedSector, setSelectedSector] = useState<string | null>(null);
 
@@ -662,6 +673,68 @@ export default function CarteraView({
     </span>
   );
 
+  // Excel: posiciones (con el filtro de sector si hay uno) + asignación por sector.
+  function buildSheets(): SheetDef[] {
+    const hasTicker = tableHoldings.some((r) => r.ticker && r.ticker !== r.company);
+    const hasD1W = tableHoldings.some((r) => r.delta1W !== null);
+    const hasD1M = tableHoldings.some((r) => r.delta1M !== null);
+    const sectorTotal = selectedSector ? totalSectorFundWeight : 0;
+    const holdings = [...tableHoldings].sort((a, b) => b.portfolioPct - a.portfolioPct);
+
+    const headers = [
+      "Company",
+      ...(hasTicker ? ["Ticker"] : []),
+      "Sector",
+      "Fund (%)",
+      ...(hasBenchmark ? [`${benchmark} (%)`, "Active Weight (%)"] : []),
+      ...(selectedSector ? ["Sector Wt. (%)"] : []),
+      ...(hasD1W ? ["Δ 1W (%)"] : []),
+      ...(hasD1M ? ["Δ 1M (%)"] : []),
+    ];
+    const rows = holdings.map((r) => [
+      r.company,
+      ...(hasTicker ? [r.ticker ?? null] : []),
+      r.macroSector || r.sector || "Unclassified",
+      toPctPts(r.portfolioPct),
+      ...(hasBenchmark ? [toPctPts(r.benchmarkPct), toPctPts(r.overweight)] : []),
+      ...(selectedSector ? [sectorTotal > 0 ? toPctPts(r.portfolioPct / sectorTotal) : null] : []),
+      ...(hasD1W ? [toPctPts(r.delta1W)] : []),
+      ...(hasD1M ? [toPctPts(r.delta1M)] : []),
+    ]);
+
+    const sectors: SheetDef = hasBenchmark
+      ? {
+          name: "Sectors",
+          headers: ["Sector", "Fund (%)", `${benchmark} (%)`, "Active Weight (%)", "Positions"],
+          rows: barData.map((s) => [s.sector, toPctPts(s.fundWeight), toPctPts(s.benchWeight), toPctPts(s.activeWeight), s.count]),
+        }
+      : {
+          name: "Sectors",
+          headers: ["Sector", "Long (%)", "Short (%)", "Net (%)", "Positions"],
+          rows: [
+            ...longShortData.map((s) => [s.sector, toPctPts(s.long), toPctPts(s.short), toPctPts(s.net), s.count]),
+            ["Total", toPctPts(exposure.long), toPctPts(exposure.short), toPctPts(exposure.net), cartera.length],
+            ["Gross exposure", toPctPts(exposure.gross), null, null, null],
+          ],
+        };
+
+    return [
+      {
+        // Excel no acepta : \ / ? * [ ] en el nombre de la hoja.
+        name: selectedSector ? `Holdings - ${selectedSector}`.replace(/[:\\/?*[\]]/g, "-").slice(0, 31) : "Holdings",
+        headers,
+        rows,
+      },
+      sectors,
+    ];
+  }
+  const exportFile = [
+    "portfolio",
+    (fundName ?? "fund").replace(/[^\w-]+/g, "_"),
+    selectedSector?.replace(/[^\w-]+/g, "_"),
+    date,
+  ].filter(Boolean).join("_");
+
   // Opacidad por barra: la del sector filtrado va plena, el resto atenuado.
   const fade = (sector: string) => (selectedSector === null || selectedSector === sector ? 1 : 0.35);
 
@@ -712,6 +785,7 @@ export default function CarteraView({
             >
               {sectorCount} sectors
             </span>
+            <ExportButtons sheets={buildSheets} filename={exportFile} excelOnly />
           </div>
         </div>
 

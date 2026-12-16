@@ -17,6 +17,8 @@ interface Props {
   count?:    number;
   /** Estilo del botón: "ghost" (default, azul claro) o "solid" (relleno). */
   variant?:  "ghost" | "solid";
+  /** Sólo el botón de Excel (sin PDF). */
+  excelOnly?: boolean;
   style?:    React.CSSProperties;
 }
 
@@ -36,7 +38,7 @@ const SOLID: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-export default function ExportButtons({ sheets, filename, pdf, count, variant = "ghost", style }: Props) {
+export default function ExportButtons({ sheets, filename, pdf, count, variant = "ghost", excelOnly = false, style }: Props) {
   const base  = variant === "solid" ? SOLID : GHOST;
   const hover = variant === "solid" ? "#0030D0" : "rgba(0,30,175,0.13)";
   const rest  = String(base.background);
@@ -61,7 +63,7 @@ export default function ExportButtons({ sheets, filename, pdf, count, variant = 
         () => { void downloadExcel(sheets(), filename); },
         "Download as Excel",
       )}
-      {btn(
+      {!excelOnly && btn(
         <><FileText size={12} /> PDF</>,
         () => { void downloadPdf(sheets(), filename, pdf); },
         "Download as PDF",
