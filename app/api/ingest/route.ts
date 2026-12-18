@@ -608,6 +608,61 @@ async function ingest(request: Request) {
         await prisma.analystRecommendation.createMany({ data: withCanonicalTicker(rows), skipDuplicates: true });
         break;
 
+      // Liquidez (monto diario transado promedio 5d/3m/6m, en USD). Foto por ticker.
+      // replace=true → borra la tabla e inserta la foto en UNA transacción: si algo falla
+      // queda la foto anterior, nunca vacía ni a medias. Sin replace → upsert por ticker.
+      case 'LiquiditySnapshot': {
+        if (rows.length === 0) {
+          return NextResponse.json({ error: 'LiquiditySnapshot: payload sin filas. No se borró nada.' }, { status: 400 });
+        }
+        const parsed = (rows as any[]).map((r) => {
+          const day = dayKey(r.date);
+          return {
+            ticker:                r.ticker == null ? '' : normalizeTicker(String(r.ticker)),
+            date:                  day ? new Date(`${day}T00:00:00.000Z`) : null,
+            currency:              r.currency ? String(r.currency).trim().toUpperCase() : 'USD',
+            avgDailyValueTraded5d: numOrNull(r.avgDailyValueTraded5d),
+            avgDailyValueTraded3m: numOrNull(r.avgDailyValueTraded3m),
+            avgDailyValueTraded6m: numOrNull(r.avgDailyValueTraded6m),
+          };
+        });
+        // Una fila sin ticker o fecha rechaza el envío entero: con replace, descartarla
+        // en silencio dejaría a esa empresa fuera de la foto.
+        const bad = parsed.filter((r) => !r.ticker || !r.date).length;
+        if (bad > 0) {
+          return NextResponse.json(
+            { error: `LiquiditySnapshot: ${bad} fila(s) sin ticker o fecha válida. No se escribió nada.` },
+            { status: 400 },
+          );
+        }
+        // Ticker repetido: gana la última fila (createMany chocaría con el índice único).
+        const liq = dedupeBy(parsed as (typeof parsed[number] & { date: Date })[], (r) => r.ticker);
+        const updatedAt = new Date();
+
+        if (toBool(data.replace)) {
+          await prisma.$transaction([
+            prisma.liquiditySnapshot.deleteMany({}),
+            prisma.liquiditySnapshot.createMany({ data: liq.map((r) => ({ ...r, updatedAt })) }),
+          ]);
+        } else {
+          await prisma.$transaction(
+            liq.map(({ ticker, ...rest }) =>
+              prisma.liquiditySnapshot.upsert({
+                where:  { ticker },
+                create: { ticker, ...rest },
+                update: rest,
+              }),
+            ),
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          inserted: liq.length,
+          message: `LiquiditySnapshot: ${liq.length} filas ${toBool(data.replace) ? 'escritas (tabla reemplazada)' : 'upsert'}` +
+            (liq.length < rows.length ? `, ${rows.length - liq.length} tickers repetidos.` : '.'),
+        });
+      }
+
       // Mismo criterio que BankModel: snapshot completo → reemplazo total.
       case 'AnalystModel': {
         const { header, financials, kpis } = data;

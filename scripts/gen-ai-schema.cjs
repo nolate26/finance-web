@@ -138,6 +138,20 @@ SELECT p.ticker AS bbg_ticker, p.date, p."pxLast" AS px_last, p."high52w" AS hig
     is_latest: LATEST("del ticker"),
   });
 
+V("mkt_liquidity",
+  "Liquidez por papel (Bloomberg): monto diario transado promedio a 5 días, 3 meses y 6 meses, en USD. Una sola foto vigente por ticker (cada carga reemplaza la tabla entera).",
+  `
+SELECT l.ticker AS bbg_ticker, l.date, l.currency,
+       l.avg_daily_value_traded_5d AS adv_5d_usd, l.avg_daily_value_traded_3m AS adv_3m_usd,
+       l.avg_daily_value_traded_6m AS adv_6m_usd, l.updated_at
+  FROM liquidity_snapshot l`,
+  {
+    bbg_ticker: TICKER, date: "Fecha de la foto.", currency: "Moneda de los montos (siempre USD).",
+    adv_5d_usd: "Promedio diario de monto transado, últimos 5 días, en USD (UNIDADES, no millones).",
+    adv_3m_usd: "Ídem, últimos 3 meses, en USD.", adv_6m_usd: "Ídem, últimos 6 meses, en USD.",
+    updated_at: "Cuándo se escribió la fila.",
+  });
+
 V("mkt_consensus_ratings",
   "Consenso de recomendaciones sell-side (Bloomberg): cuántos analistas dicen buy/hold/sell y el target price promedio. NO confundir con analyst_call_history (recomendaciones INTERNAS del equipo).",
   `
@@ -439,6 +453,44 @@ SELECT c.ticker AS bbg_ticker, c.year AS fiscal_year, c.quarter, c.source, c.sec
     section: "Sección de la línea comentada.", line: "Línea o KPI comentado.",
     target: "Qué se comenta: 'line' = la fila; 'yoy'/'qoq' = variación; 'A2025' = valor anual; 'Q2026-3' = valor del 3T26.",
     comment: "Comentario.", author: "Nombre de quien lo escribió.", created_at: "Creado.", updated_at: "Última edición.",
+  });
+
+// ════════════════════════ DESCUENTO HOLDING (hoja Send Dcto) ════════════════════════
+V("holding_discount_inputs",
+  "Datos del HOLDING para el cálculo de descuento holding (hoja \"Send Dcto\" del analista): pares etiqueta/valor libres (p.ej. market cap, deuda neta del holding). Foto: cada carga reemplaza todo lo del ticker.",
+  `
+SELECT h.ticker AS bbg_ticker, d.currency, h.field, h.field_order, h.value::float8 AS value, d.updated_at
+  FROM dcto_holding_fields h JOIN dcto_headers d ON d.ticker = h.ticker`,
+  {
+    bbg_ticker: TICKER + " Es el holding.", currency: "Moneda reportada del holding.", field: "Etiqueta de la fila tal como está en la planilla.",
+    field_order: "Orden en la hoja.", value: "Valor.", updated_at: "Última carga.",
+  });
+
+V("holding_discount_stakes",
+  "Participaciones del holding en sus filiales (\"Stakes in Subsidiaries\") para el descuento holding. is_private = true: filial no listada, valorizada por múltiplo con los campos de esta misma fila; las listadas (false) se valorizan a mercado y traen esos campos en NULL. Foto por holding.",
+  `
+SELECT s.ticker AS bbg_ticker, s.name AS subsidiary, s.stake_order, s.pct::float8 AS stake_pct, s.ccy AS subsidiary_currency, s.is_private,
+       s.multiple AS multiple_type, s.target_multiple::float8 AS target_multiple, s.book_value_ltm::float8 AS book_value_ltm,
+       s.ebitda_ltm::float8 AS ebitda_ltm, s.net_income_ltm::float8 AS net_income_ltm, s.dfn_ltm::float8 AS net_debt_ltm,
+       s.equity::float8 AS equity, s.roe_ltm::float8 AS roe_ltm, d.updated_at
+  FROM dcto_stakes s JOIN dcto_headers d ON d.ticker = s.ticker`,
+  {
+    bbg_ticker: TICKER + " Es el holding.", subsidiary: "Nombre de la filial (texto libre de la planilla, no es ticker).", stake_order: "Orden en la hoja.",
+    stake_pct: "Participación del holding en la filial, como viene de Excel (0.55 = 55%).", subsidiary_currency: "Moneda de la filial.",
+    is_private: "true = filial no listada (valorizada por múltiplo).", multiple_type: "Múltiplo usado en privadas: 'P/BV', 'P/E' o 'FV/E'. NULL en listadas.",
+    target_multiple: "Múltiplo objetivo (privadas).", book_value_ltm: "Patrimonio contable LTM (privadas).", ebitda_ltm: "EBITDA LTM (privadas).",
+    net_income_ltm: "Utilidad neta LTM (privadas).", net_debt_ltm: "Deuda financiera neta LTM (privadas).", equity: "Equity (privadas).",
+    roe_ltm: "ROE LTM (privadas), como viene de Excel.", updated_at: "Última carga.",
+  });
+
+V("holding_discount_projections",
+  "Proyecciones de EBITDA y Net Income por año de las filiales PRIVADAS del descuento holding. value NULL = celda vacía en la planilla.",
+  `
+SELECT p.ticker AS bbg_ticker, p.stake_name AS subsidiary, p.field AS metric, p.year AS fiscal_year, p.value::float8 AS value
+  FROM dcto_projections p`,
+  {
+    bbg_ticker: TICKER + " Es el holding.", subsidiary: "Filial (= holding_discount_stakes.subsidiary).", metric: "'EBITDA' | 'Net Income'.",
+    fiscal_year: "Año proyectado.", value: "Valor proyectado, moneda de la filial.",
   });
 
 V("model_update_notes",
@@ -772,6 +824,10 @@ const publicTableComments = {
   ficha_tickers: "Empresas de cada ficha PDF multi-empresa. Vista para IA: ai.tearsheet_pdf_securities.",
   bank_ficha_statements: "Estados financieros reportados de la ficha de BANCOS (hoja Send Ficha, macro SubirFichaBanco → /api/ficha/ingest kind=bank). Mismas columnas que ficha_statements. Vista para IA: ai.reported_bank_financials.",
   bank_ficha_kpis: "KPIs reportados de la ficha de BANCOS. Mismas columnas que ficha_kpis. Vista para IA: ai.reported_bank_kpis.",
+  dcto_headers: "Descuento holding: una fila por holding cargado (hoja Send Dcto, macro SubirDcto → /api/dcto/ingest). Cada carga borra el ticker en cascada y reinserta.",
+  dcto_holding_fields: "Descuento holding: datos del holding (etiqueta/valor, filas 9-14 de la hoja). Vista para IA: ai.holding_discount_inputs.",
+  dcto_stakes: "Descuento holding: participaciones en filiales; las privadas traen su bloque de valorización. Vista para IA: ai.holding_discount_stakes.",
+  dcto_projections: "Descuento holding: EBITDA / Net Income proyectados de las filiales privadas. Vista para IA: ai.holding_discount_projections.",
   pick_sectors: "Sectores de Top Picks, por región (CHILE / LATAM).",
   pick_sector_members: "Analistas de cada sector de Top Picks (quién puede agregar picks; picks de no-miembros quedan legacy).",
   sectors: "Sectores del Team Planning (grilla de tareas). is_general = Coordinación General.",
@@ -779,6 +835,7 @@ const publicTableComments = {
   sector_sections: "Sub-secciones de cada sector del Team Planning; las tareas cuelgan de una sub-sección.",
   stock_selection_hidden: "Compañías de Stock Selection Chile ocultadas a mano (capa de visibilidad, no borra datos). Llave = stock_selection_orden.company.",
   ticker_return_snapshot: "Retornos totales (Bloomberg, dividendos brutos) — única tabla de retornos. Snapshot: cada carga reemplaza la tabla. Ticker sin \" Equity\". Retornos en decimal; 3y/5y anualizados. Vista para IA: ai.mkt_total_returns.",
+  liquidity_snapshot: "Liquidez por ticker Bloomberg (monto diario transado promedio 5d/3m/6m, USD en unidades). Foto: el ingest (table LiquiditySnapshot, replace=true) borra e inserta en una transacción. Vista para IA: ai.mkt_liquidity.",
   top_pick_periods: "Cabecera de cada período de Top Picks (región, período, fecha de cierre del informe). Vista para IA: ai.top_pick_periods.",
 };
 

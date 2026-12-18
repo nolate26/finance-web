@@ -488,6 +488,23 @@ model PriceRange52w {
     @@map("price_range_52w")
 }
 
+// ─── Liquidez: monto diario transado promedio (FOTO completa) ───────────
+// Una fila por ticker, sin historia: el script de Bloomberg manda la foto entera con
+// replace=true y el ingest borra + inserta en UNA transacción (ver /api/ingest). Sin
+// replace hace upsert por ticker. Montos en USD (no en millones); el front los muestra
+// en USD mn. Ticker canónico (UPPER) como el resto del deep-dive.
+model LiquiditySnapshot {
+  ticker                String   @unique
+  date                  DateTime @db.Date                      // fecha de la foto
+  currency              String   @default("USD")
+  avgDailyValueTraded5d Float?   @map("avg_daily_value_traded_5d")
+  avgDailyValueTraded3m Float?   @map("avg_daily_value_traded_3m")
+  avgDailyValueTraded6m Float?   @map("avg_daily_value_traded_6m")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@map("liquidity_snapshot")
+}
+
 // ─── Tabla 6: Recomendaciones de analistas (FOTO acumulada) ──────────────
 model AnalystRecommendation {
   ticker      String
@@ -956,6 +973,7 @@ model EmpresasIndustriasV2 {
   bankFichaStatements BankFichaStatement[]
   bankFichaKpis      BankFichaKpi[]
   estimatesHidden    EstimatesHidden?
+  dctoHeader         DctoHeader?
 
   // @@index([tickerBloomberg]) eliminado: era un duplicado literal del índice que ya
   // crea el @unique de esa misma columna.
@@ -1544,6 +1562,82 @@ model BankFichaKpi {
   @@unique([ticker, periodType, year, quarter, section, kpi])
   @@index([ticker, periodEnd])
   @@map("bank_ficha_kpis")
+}
+
+// ── Descuento holding (hoja "Send Dcto", macro SubirDcto → POST /api/dcto/ingest) ──────────
+// Foto por compañía: cada subida BORRA todo lo del ticker (cabecera + cascada) y reinserta, así
+// no sobreviven stakes, campos ni años que la hoja dejó de traer. Montos en la moneda de cada
+// fila tal como vienen de la planilla (sin reescalar). Las tablas hijas cuelgan de dcto_headers
+// con ON DELETE CASCADE; dcto_headers cuelga de la maestra (Restrict, como las fichas).
+model DctoHeader {
+  ticker      String   @id @db.VarChar(100)                 // Celda E6, canónico MAYÚSCULA ("QUINENCO CI EQUITY")
+  currency    String   @db.VarChar(10)                      // Celda E7: Currency Reported del holding
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  empresa     EmpresasIndustriasV2 @relation(fields: [ticker], references: [tickerBloomberg], onDelete: Restrict)
+  holding     DctoHoldingField[]
+  stakes      DctoStake[]
+
+  @@map("dcto_headers")
+}
+
+// Datos del holding: filas 9, 10, 11, 13 y 14 de la hoja (etiqueta en D, valor en E).
+// Las etiquetas viajan con la grafía de la planilla (no hay lista fija).
+model DctoHoldingField {
+  id         Int     @id @default(autoincrement())
+  ticker     String  @db.VarChar(100)
+  field      String  @db.VarChar(255)                       // Etiqueta de la columna D
+  fieldOrder Int     @map("field_order")                    // 1..5 según la fila de la hoja
+  value      Decimal @db.Decimal(24, 6)
+
+  header     DctoHeader @relation(fields: [ticker], references: [ticker], onDelete: Cascade)
+
+  @@unique([ticker, field])
+  @@map("dcto_holding_fields")
+}
+
+// "Stakes in Subsidiaries" (desde la fila 16). Las privadas (is_private) traen además su bloque
+// de valorización (columnas nullable; en las públicas quedan NULL: se valorizan a mercado).
+model DctoStake {
+  id             Int      @id @default(autoincrement())
+  ticker         String   @db.VarChar(100)
+  name           String   @db.VarChar(255)                  // Nombre de la subsidiaria (columna D)
+  stakeOrder     Int      @map("stake_order")               // Orden en la hoja
+  pct            Decimal  @db.Decimal(18, 8)                // % de participación, tal como viene de la celda (Excel: 0.55 = 55%)
+  ccy            String   @db.VarChar(10)                   // Moneda de la subsidiaria (columna F)
+  isPrivate      Boolean  @map("is_private")
+  // Bloque privado (NULL en públicas, o si la celda venía vacía)
+  multiple       String?  @db.VarChar(50)                   // Tipo de múltiplo: "P/BV", "P/E" o "FV/E"
+  targetMultiple Decimal? @map("target_multiple") @db.Decimal(18, 6)
+  bookValueLtm   Decimal? @map("book_value_ltm") @db.Decimal(24, 6)
+  ebitdaLtm      Decimal? @map("ebitda_ltm") @db.Decimal(24, 6)
+  netIncomeLtm   Decimal? @map("net_income_ltm") @db.Decimal(24, 6)
+  dfnLtm         Decimal? @map("dfn_ltm") @db.Decimal(24, 6)  // Deuda financiera neta LTM
+  equity         Decimal? @db.Decimal(24, 6)
+  roeLtm         Decimal? @map("roe_ltm") @db.Decimal(18, 8)
+
+  header         DctoHeader       @relation(fields: [ticker], references: [ticker], onDelete: Cascade)
+  projections    DctoProjection[]
+
+  @@unique([ticker, name])
+  @@map("dcto_stakes")
+}
+
+// Proyecciones de las privadas: EBITDA y Net Income por año (fila de años debajo de ROE LTM).
+// value NULL = la celda venía vacía (se guarda igual para conservar la grilla de años).
+model DctoProjection {
+  id        Int      @id @default(autoincrement())
+  ticker    String   @db.VarChar(100)
+  stakeName String   @map("stake_name") @db.VarChar(255)
+  field     String   @db.VarChar(20)                       // "EBITDA" | "Net Income"
+  year      Int
+  value     Decimal? @db.Decimal(24, 6)
+
+  // Cascada en dos saltos: header → stake → proyecciones.
+  stake     DctoStake  @relation(fields: [ticker, stakeName], references: [ticker, name], onDelete: Cascade)
+
+  @@unique([ticker, stakeName, field, year])
+  @@map("dcto_projections")
 }
 
 // Comentarios del analista sobre la "Last Ficha" de una compañía (Chile → Last Ficha).

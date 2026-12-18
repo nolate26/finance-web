@@ -131,6 +131,21 @@ COMMENT ON COLUMN ai.mkt_price_snapshots.pct_of_52w_range IS 'Posición del prec
 COMMENT ON COLUMN ai.mkt_price_snapshots.market_cap IS 'Market cap de Bloomberg en UNIDADES de la moneda de cotización (no millones). En papeles de doble serie es el de la EMPRESA consolidada. NULL en fotos antiguas.';
 COMMENT ON COLUMN ai.mkt_price_snapshots.is_latest IS 'true = es la foto más reciente del ticker. Filtrá por esto para "el dato actual".';
 
+-- ── ai.mkt_liquidity ─────────────────────────────────────────────────────────
+CREATE VIEW ai.mkt_liquidity AS
+SELECT l.ticker AS bbg_ticker, l.date, l.currency,
+       l.avg_daily_value_traded_5d AS adv_5d_usd, l.avg_daily_value_traded_3m AS adv_3m_usd,
+       l.avg_daily_value_traded_6m AS adv_6m_usd, l.updated_at
+  FROM liquidity_snapshot l;
+COMMENT ON VIEW ai.mkt_liquidity IS 'Liquidez por papel (Bloomberg): monto diario transado promedio a 5 días, 3 meses y 6 meses, en USD. Una sola foto vigente por ticker (cada carga reemplaza la tabla entera).';
+COMMENT ON COLUMN ai.mkt_liquidity.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker.';
+COMMENT ON COLUMN ai.mkt_liquidity.date IS 'Fecha de la foto.';
+COMMENT ON COLUMN ai.mkt_liquidity.currency IS 'Moneda de los montos (siempre USD).';
+COMMENT ON COLUMN ai.mkt_liquidity.adv_5d_usd IS 'Promedio diario de monto transado, últimos 5 días, en USD (UNIDADES, no millones).';
+COMMENT ON COLUMN ai.mkt_liquidity.adv_3m_usd IS 'Ídem, últimos 3 meses, en USD.';
+COMMENT ON COLUMN ai.mkt_liquidity.adv_6m_usd IS 'Ídem, últimos 6 meses, en USD.';
+COMMENT ON COLUMN ai.mkt_liquidity.updated_at IS 'Cuándo se escribió la fila.';
+
 -- ── ai.mkt_consensus_ratings ─────────────────────────────────────────────────
 CREATE VIEW ai.mkt_consensus_ratings AS
 SELECT r.ticker AS bbg_ticker, r.date, r."totAnalysts" AS n_analysts, r.buy AS n_buy, r.hold AS n_hold, r.sell AS n_sell,
@@ -554,6 +569,53 @@ COMMENT ON COLUMN ai.reported_financials_comments.author IS 'Nombre de quien lo 
 COMMENT ON COLUMN ai.reported_financials_comments.created_at IS 'Creado.';
 COMMENT ON COLUMN ai.reported_financials_comments.updated_at IS 'Última edición.';
 
+-- ── ai.holding_discount_inputs ───────────────────────────────────────────────
+CREATE VIEW ai.holding_discount_inputs AS
+SELECT h.ticker AS bbg_ticker, d.currency, h.field, h.field_order, h.value::float8 AS value, d.updated_at
+  FROM dcto_holding_fields h JOIN dcto_headers d ON d.ticker = h.ticker;
+COMMENT ON VIEW ai.holding_discount_inputs IS 'Datos del HOLDING para el cálculo de descuento holding (hoja "Send Dcto" del analista): pares etiqueta/valor libres (p.ej. market cap, deuda neta del holding). Foto: cada carga reemplaza todo lo del ticker.';
+COMMENT ON COLUMN ai.holding_discount_inputs.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker. Es el holding.';
+COMMENT ON COLUMN ai.holding_discount_inputs.currency IS 'Moneda reportada del holding.';
+COMMENT ON COLUMN ai.holding_discount_inputs.field IS 'Etiqueta de la fila tal como está en la planilla.';
+COMMENT ON COLUMN ai.holding_discount_inputs.field_order IS 'Orden en la hoja.';
+COMMENT ON COLUMN ai.holding_discount_inputs.value IS 'Valor.';
+COMMENT ON COLUMN ai.holding_discount_inputs.updated_at IS 'Última carga.';
+
+-- ── ai.holding_discount_stakes ───────────────────────────────────────────────
+CREATE VIEW ai.holding_discount_stakes AS
+SELECT s.ticker AS bbg_ticker, s.name AS subsidiary, s.stake_order, s.pct::float8 AS stake_pct, s.ccy AS subsidiary_currency, s.is_private,
+       s.multiple AS multiple_type, s.target_multiple::float8 AS target_multiple, s.book_value_ltm::float8 AS book_value_ltm,
+       s.ebitda_ltm::float8 AS ebitda_ltm, s.net_income_ltm::float8 AS net_income_ltm, s.dfn_ltm::float8 AS net_debt_ltm,
+       s.equity::float8 AS equity, s.roe_ltm::float8 AS roe_ltm, d.updated_at
+  FROM dcto_stakes s JOIN dcto_headers d ON d.ticker = s.ticker;
+COMMENT ON VIEW ai.holding_discount_stakes IS 'Participaciones del holding en sus filiales ("Stakes in Subsidiaries") para el descuento holding. is_private = true: filial no listada, valorizada por múltiplo con los campos de esta misma fila; las listadas (false) se valorizan a mercado y traen esos campos en NULL. Foto por holding.';
+COMMENT ON COLUMN ai.holding_discount_stakes.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker. Es el holding.';
+COMMENT ON COLUMN ai.holding_discount_stakes.subsidiary IS 'Nombre de la filial (texto libre de la planilla, no es ticker).';
+COMMENT ON COLUMN ai.holding_discount_stakes.stake_order IS 'Orden en la hoja.';
+COMMENT ON COLUMN ai.holding_discount_stakes.stake_pct IS 'Participación del holding en la filial, como viene de Excel (0.55 = 55%).';
+COMMENT ON COLUMN ai.holding_discount_stakes.subsidiary_currency IS 'Moneda de la filial.';
+COMMENT ON COLUMN ai.holding_discount_stakes.is_private IS 'true = filial no listada (valorizada por múltiplo).';
+COMMENT ON COLUMN ai.holding_discount_stakes.multiple_type IS 'Múltiplo usado en privadas: ''P/BV'', ''P/E'' o ''FV/E''. NULL en listadas.';
+COMMENT ON COLUMN ai.holding_discount_stakes.target_multiple IS 'Múltiplo objetivo (privadas).';
+COMMENT ON COLUMN ai.holding_discount_stakes.book_value_ltm IS 'Patrimonio contable LTM (privadas).';
+COMMENT ON COLUMN ai.holding_discount_stakes.ebitda_ltm IS 'EBITDA LTM (privadas).';
+COMMENT ON COLUMN ai.holding_discount_stakes.net_income_ltm IS 'Utilidad neta LTM (privadas).';
+COMMENT ON COLUMN ai.holding_discount_stakes.net_debt_ltm IS 'Deuda financiera neta LTM (privadas).';
+COMMENT ON COLUMN ai.holding_discount_stakes.equity IS 'Equity (privadas).';
+COMMENT ON COLUMN ai.holding_discount_stakes.roe_ltm IS 'ROE LTM (privadas), como viene de Excel.';
+COMMENT ON COLUMN ai.holding_discount_stakes.updated_at IS 'Última carga.';
+
+-- ── ai.holding_discount_projections ──────────────────────────────────────────
+CREATE VIEW ai.holding_discount_projections AS
+SELECT p.ticker AS bbg_ticker, p.stake_name AS subsidiary, p.field AS metric, p.year AS fiscal_year, p.value::float8 AS value
+  FROM dcto_projections p;
+COMMENT ON VIEW ai.holding_discount_projections IS 'Proyecciones de EBITDA y Net Income por año de las filiales PRIVADAS del descuento holding. value NULL = celda vacía en la planilla.';
+COMMENT ON COLUMN ai.holding_discount_projections.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker. Es el holding.';
+COMMENT ON COLUMN ai.holding_discount_projections.subsidiary IS 'Filial (= holding_discount_stakes.subsidiary).';
+COMMENT ON COLUMN ai.holding_discount_projections.metric IS '''EBITDA'' | ''Net Income''.';
+COMMENT ON COLUMN ai.holding_discount_projections.fiscal_year IS 'Año proyectado.';
+COMMENT ON COLUMN ai.holding_discount_projections.value IS 'Valor proyectado, moneda de la filial.';
+
 -- ── ai.model_update_notes ────────────────────────────────────────────────────
 CREATE VIEW ai.model_update_notes AS
 SELECT n.kind, n.ticker AS bbg_ticker, n.update_date, n.note,
@@ -968,6 +1030,10 @@ COMMENT ON TABLE public.fichas IS 'Fichas en PDF (tearsheets) de una empresa o m
 COMMENT ON TABLE public.ficha_tickers IS 'Empresas de cada ficha PDF multi-empresa. Vista para IA: ai.tearsheet_pdf_securities.';
 COMMENT ON TABLE public.bank_ficha_statements IS 'Estados financieros reportados de la ficha de BANCOS (hoja Send Ficha, macro SubirFichaBanco → /api/ficha/ingest kind=bank). Mismas columnas que ficha_statements. Vista para IA: ai.reported_bank_financials.';
 COMMENT ON TABLE public.bank_ficha_kpis IS 'KPIs reportados de la ficha de BANCOS. Mismas columnas que ficha_kpis. Vista para IA: ai.reported_bank_kpis.';
+COMMENT ON TABLE public.dcto_headers IS 'Descuento holding: una fila por holding cargado (hoja Send Dcto, macro SubirDcto → /api/dcto/ingest). Cada carga borra el ticker en cascada y reinserta.';
+COMMENT ON TABLE public.dcto_holding_fields IS 'Descuento holding: datos del holding (etiqueta/valor, filas 9-14 de la hoja). Vista para IA: ai.holding_discount_inputs.';
+COMMENT ON TABLE public.dcto_stakes IS 'Descuento holding: participaciones en filiales; las privadas traen su bloque de valorización. Vista para IA: ai.holding_discount_stakes.';
+COMMENT ON TABLE public.dcto_projections IS 'Descuento holding: EBITDA / Net Income proyectados de las filiales privadas. Vista para IA: ai.holding_discount_projections.';
 COMMENT ON TABLE public.pick_sectors IS 'Sectores de Top Picks, por región (CHILE / LATAM).';
 COMMENT ON TABLE public.pick_sector_members IS 'Analistas de cada sector de Top Picks (quién puede agregar picks; picks de no-miembros quedan legacy).';
 COMMENT ON TABLE public.sectors IS 'Sectores del Team Planning (grilla de tareas). is_general = Coordinación General.';
@@ -975,6 +1041,7 @@ COMMENT ON TABLE public.sector_members IS 'Analistas de cada sector del Team Pla
 COMMENT ON TABLE public.sector_sections IS 'Sub-secciones de cada sector del Team Planning; las tareas cuelgan de una sub-sección.';
 COMMENT ON TABLE public.stock_selection_hidden IS 'Compañías de Stock Selection Chile ocultadas a mano (capa de visibilidad, no borra datos). Llave = stock_selection_orden.company.';
 COMMENT ON TABLE public.ticker_return_snapshot IS 'Retornos totales (Bloomberg, dividendos brutos) — única tabla de retornos. Snapshot: cada carga reemplaza la tabla. Ticker sin " Equity". Retornos en decimal; 3y/5y anualizados. Vista para IA: ai.mkt_total_returns.';
+COMMENT ON TABLE public.liquidity_snapshot IS 'Liquidez por ticker Bloomberg (monto diario transado promedio 5d/3m/6m, USD en unidades). Foto: el ingest (table LiquiditySnapshot, replace=true) borra e inserta en una transacción. Vista para IA: ai.mkt_liquidity.';
 COMMENT ON TABLE public.top_pick_periods IS 'Cabecera de cada período de Top Picks (región, período, fecha de cierre del informe). Vista para IA: ai.top_pick_periods.';
 
 -- ── Permisos: claude_ro lee SÓLO ai ─────────────────────────────────────────

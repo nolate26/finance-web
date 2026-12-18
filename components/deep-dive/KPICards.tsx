@@ -1,18 +1,31 @@
 "use client";
 
-import type { PriceRange52wSnap, ShortInterestSnap } from "@/app/api/companies/[ticker]/route";
+import type { LiquiditySnap, PriceRange52wSnap, ShortInterestSnap } from "@/app/api/companies/[ticker]/route";
 import { FONT_SECONDARY } from "@/lib/patriaTheme";
 
 interface Props {
   priceRange: PriceRange52wSnap | null;
   shortInterest: ShortInterestSnap | null;
+  liquidity?: LiquiditySnap | null;
 }
 
 function fmtPrice(v: number): string {
   return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export default function KPICards({ priceRange, shortInterest }: Props) {
+// liquidity_snapshot guarda USD (no millones) → "USD 12.4M".
+function fmtUsdMn(v: number | null): string {
+  if (v == null) return "—";
+  return `USD ${(v / 1e6).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}M`;
+}
+
+function fmtSnapDate(iso: string): string {
+  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${months[m - 1]} ${d}, ${y}`;
+}
+
+export default function KPICards({ priceRange, shortInterest, liquidity = null }: Props) {
   const CARD: React.CSSProperties = {
     background: "#F5F7FD",
     border: "1px solid rgba(13,13,56,0.08)",
@@ -146,6 +159,28 @@ export default function KPICards({ priceRange, shortInterest }: Props) {
         <div style={{ marginTop: 6, fontSize: 10, color: "rgba(13,13,56,0.45)" }}>
           Short Interest Ratio (SIR) — shares sold short / avg daily volume
         </div>
+      </div>
+
+      {/* Liquidity card */}
+      <div style={CARD}>
+        <div style={LABEL}>Liquidity (USD)</div>
+        {liquidity ? (
+          <>
+            {([["5D", liquidity.adv5d], ["3M", liquidity.adv3m], ["6M", liquidity.adv6m]] as const).map(([label, v]) => (
+              <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "3px 0" }}>
+                <span style={{ fontSize: 11, color: "rgba(13,13,56,0.62)" }}>Avg daily traded {label}</span>
+                <span style={{ fontSize: 13, fontWeight: 700, fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", color: "#0D0D38" }}>
+                  {fmtUsdMn(v)}
+                </span>
+              </div>
+            ))}
+            <div style={{ marginTop: 6, fontSize: 10, color: "rgba(13,13,56,0.45)" }}>
+              As of {fmtSnapDate(liquidity.date)}
+            </div>
+          </>
+        ) : (
+          <div style={{ color: "rgba(13,13,56,0.28)", fontSize: 12, textAlign: "center" }}>—</div>
+        )}
       </div>
     </div>
   );

@@ -695,6 +695,7 @@ function CompaniesPageContent() {
                   <KPICards
                     priceRange={latestPriceRange}
                     shortInterest={deepDive.shortInterest}
+                    liquidity={deepDive.liquidity}
                   />
                 </div>
               </div>

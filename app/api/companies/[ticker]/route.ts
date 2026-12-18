@@ -66,8 +66,18 @@ export interface TotalReturnSnap {
   ret5y:    number | null;
 }
 
+/** liquidity_snapshot: monto diario transado promedio, en USD (no en millones). */
+export interface LiquiditySnap {
+  date:     string;
+  currency: string;
+  adv5d:    number | null;
+  adv3m:    number | null;
+  adv6m:    number | null;
+}
+
 export interface DeepDivePayload {
   ticker: string;
+  liquidity: LiquiditySnap | null;
   companyDescription: string | null;
   valuationHistory: ValuationPoint[];
   priceVsEarnings: PriceEarningsPoint[];
@@ -97,7 +107,7 @@ export async function GET(
       select: { nombreLatam: true, companyDescription: true },
     });
 
-    const [valuation, priceEarnings, consensus, analystRec, priceRange, shortInt, rawWeights, retRow] =
+    const [valuation, priceEarnings, consensus, analystRec, priceRange, shortInt, rawWeights, retRow, liq] =
       await Promise.all([
         // 1. Valuation history — ascending date
         prisma.valuationHistory.findMany({
@@ -158,6 +168,9 @@ export async function GET(
           where:  { tickerBBG: normBBG(decodedTicker) ?? "" },
           select: { asOf: true, retMonth: true, retYtd: true, retYear: true, ret3y: true, ret5y: true },
         }),
+
+        // 9. Liquidez (foto, una fila por ticker canónico)
+        prisma.liquiditySnapshot.findUnique({ where: { ticker: decodedTicker } }),
       ]);
 
     // Keep only the most recent record per fund (rawWeights is already sorted desc)
@@ -178,6 +191,16 @@ export async function GET(
     const payload: DeepDivePayload = {
       ticker: decodedTicker,
       companyDescription: empresa?.companyDescription ?? null,
+
+      liquidity: liq
+        ? {
+            date:     liq.date.toISOString().split("T")[0],
+            currency: liq.currency,
+            adv5d:    liq.avgDailyValueTraded5d,
+            adv3m:    liq.avgDailyValueTraded3m,
+            adv6m:    liq.avgDailyValueTraded6m,
+          }
+        : null,
 
       valuationHistory: valuation.map((r) => ({
         date: r.date.toISOString().split("T")[0],
