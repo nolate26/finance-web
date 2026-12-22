@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PATRIA, FONT_PRIMARY, FONT_SECONDARY } from "@/lib/patriaTheme";
 import { affectedCols } from "@/lib/ssOverrideFields";
@@ -13,8 +13,8 @@ import type { ColDef, CompanyGroup, DisplayRow, IndexAggRow, FundAggRow } from "
 // ofrece "Guardar como PDF", que es el PDF que se pide.
 //
 // Se monta por portal directo en <body> para poder esconder TODO lo demás con una regla
-// `body > *:not(#ss-print)`. En pantalla no se ve nunca (display:none); sólo existe en
-// @media print. Reusa las mismas filas y definiciones de columna que la tabla, así que lo
+// `body > *:not(#ss-print)`. En pantalla no se ve nunca: vive fuera de la vista (no con
+// display:none, para poder medir su alto y ajustar el zoom de cada plana, ver fitPages). Reusa las mismas filas y definiciones de columna que la tabla, así que lo
 // que se imprime es exactamente lo que está en pantalla, con sus grupos desplegados o no.
 
 export interface PrintMeta {
@@ -53,28 +53,49 @@ const fmtDMY = (iso: string | null): string => {
   return y && m && d ? `${d}-${m}-${y}` : iso;
 };
 
-// Capacidad de una plana en "unidades de fila" a escala 1, MEDIDA en Chrome headless con
-// esta misma hoja de estilos (legal apaisado, márgenes 8/9 mm): 54 filas de compañía en
-// la plana 1; en la 2, 35 filas más 14 agregadas más título, encabezado y pie. Se deja en
-// 52 —una fila de margen— porque el corte tiene ±1 de fuzz y pasarse cuesta una tercera
-// hoja con dos filas. Si alguna plana supera esto se aplica `zoom` (Chrome lo respeta al
-// imprimir) hasta que quepa. Con el universo actual (~104 filas + 14 agregadas) sale ≈ 0,84.
-const CAPACIDAD = 52;
-const ZOOM_MIN = 0.7; // más chico que esto ya no se lee: mejor que salga en tres planas
+// Área útil de la hoja: legal apaisado (355,6 × 215,9 mm) menos márgenes de 9 mm a los
+// lados y 8 mm arriba y abajo.
+const PAGE_W_MM = 355.6 - 18;
+const PAGE_H_MM = 215.9 - 16;
+const MM_PX = 96 / 25.4;
+// Margen de seguridad sobre el alto: el motor de impresión redondea distinto que la
+// pantalla, y pasarse por una línea manda una compañía sola a una tercera hoja.
+const FIT_SAFETY = 0.96;
+const ZOOM_MIN = 0.6; // más chico que esto ya no se lee: mejor que salga en más planas
+
+/**
+ * Zoom de cada plana MEDIDO, no estimado. La hoja vive fuera de pantalla con el ancho del
+ * área útil y los mismos estilos que al imprimir, así que su alto natural es el que tendrá
+ * en papel: zoom = alto disponible / alto natural (tope 1). Antes se estimaba contando
+ * filas contra una capacidad fija, y como las filas de serie, los encabezados con grupos
+ * desplegados y los separadores de sección no miden lo mismo, la estimación se quedaba
+ * corta y la última compañía caía sola en una hoja más.
+ */
+function fitPages(root: HTMLElement | null) {
+  if (!root) return;
+  const avail = PAGE_H_MM * MM_PX * FIT_SAFETY;
+  root.querySelectorAll<HTMLElement>(".pr-page").forEach((sec) => {
+    sec.style.zoom = "1";
+    const h = sec.scrollHeight;
+    const z = h > 0 ? Math.max(ZOOM_MIN, Math.min(1, avail / h)) : 1;
+    sec.style.zoom = String(z);
+  });
+}
 
 export default function SsV1PrintView(p: PrintProps) {
   // El portal necesita el DOM: en SSR no hay body.
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // Se mide después de cada render (cambian filas o columnas visibles) y otra vez justo
+  // antes de imprimir, por si cargaron fuentes o cambió algo desde el último render.
+  useLayoutEffect(() => { fitPages(rootRef.current); }, [mounted, p.page1, p.page2, p.cols, p.aggCols, p.indices, p.fondos]);
+  useEffect(() => {
+    const onBefore = () => fitPages(rootRef.current);
+    window.addEventListener("beforeprint", onBefore);
+    return () => window.removeEventListener("beforeprint", onBefore);
+  }, []);
   if (!mounted) return null;
-
-  const rowsOf = (gs: CompanyGroup[]) => gs.reduce((n, g) => n + 1 + g.series.length, 0);
-  const aggUnits = p.indices.length + p.fondos.length;
-  const units1 = rowsOf(p.page1);
-  // Plana 2: filas + el pie de fuentes (≈2 filas) + el bloque agregado con su título y su
-  // doble encabezado (≈3 filas) si lo hay.
-  const units2 = rowsOf(p.page2) + 2 + (aggUnits ? aggUnits + 3 : 0);
-  const zoom = Math.max(ZOOM_MIN, Math.min(1, CAPACIDAD / Math.max(units1, units2, 1)));
 
   const header = (g: PrintColGroup[], firstLabel: string) => (
     <thead>
@@ -133,16 +154,22 @@ export default function SsV1PrintView(p: PrintProps) {
     });
 
   return createPortal(
-    <div id="ss-print">
+    <div id="ss-print" ref={rootRef} aria-hidden="true">
       <style>{`
-        #ss-print { display: none; }
+        /* En pantalla la hoja existe pero FUERA de la vista, con el ancho del área útil del
+           papel: así se puede medir su alto real (ver fitPages). display:none no tiene alto. */
+        #ss-print { position: fixed; left: -100000px; top: 0; width: ${PAGE_W_MM}mm; visibility: hidden; pointer-events: none;
+          color: ${INK}; font-family: ${FONT_PRIMARY}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         @media print {
           @page { size: legal landscape; margin: 8mm 9mm; }
           html, body { background: #fff !important; }
           body > *:not(#ss-print) { display: none !important; }
-          #ss-print { display: block !important; color: ${INK}; font-family: ${FONT_PRIMARY}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          .pr-page { page-break-after: always; break-after: page; zoom: ${zoom}; }
+          #ss-print { position: static; left: auto; width: auto; visibility: visible; display: block !important; }
+          .pr-page { page-break-after: always; break-after: page; }
           .pr-page:last-child { page-break-after: auto; break-after: auto; }
+        }
+        /* El resto aplica también en pantalla (fuera de la vista) para que la medición
+           use exactamente los estilos con que se imprime. Las clases pr-* son sólo de acá. */
           .pr-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12pt; margin-bottom: 4pt; padding-bottom: 3pt; border-bottom: 1.5pt solid ${INK}; }
           .pr-meta { font-size: 7.5pt; line-height: 1.3; font-family: ${FONT_SECONDARY}; font-variant-numeric: tabular-nums; }
           .pr-meta b { font-weight: 700; }
@@ -181,8 +208,7 @@ export default function SsV1PrintView(p: PrintProps) {
           .pr-agg-name { font-size: 6.2pt; font-weight: 700; }
           .pr-agg-n { font-family: ${FONT_SECONDARY}; font-size: 5pt; color: rgba(13,13,56,0.55); margin-left: 3pt; }
           .pr-foot { margin-top: 3pt; font-size: 5.4pt; color: rgba(13,13,56,0.55); font-family: ${FONT_SECONDARY}; }
-          tr { page-break-inside: avoid; break-inside: avoid; }
-        }
+          #ss-print tr { page-break-inside: avoid; break-inside: avoid; }
       `}</style>
 
       {/* ── Plana 1 ─────────────────────────────────────────────────────── */}
