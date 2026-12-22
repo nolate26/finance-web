@@ -121,6 +121,7 @@ export const hasPeriod = (f: Fund | undefined, key: number): boolean => {
 export interface ModelYear {
   revenue: number | null; ebitda: number | null; ebit: number | null;
   utilidad: number | null; payout: number | null;
+  dividend: number | null;   // dividendo del año (en los modelos suele venir NEGATIVO)
 }
 export interface ModelPick {
   kind: "company" | "bank";
@@ -170,21 +171,21 @@ export async function loadModelPicks(years: number[]): Promise<Map<string, Model
   });
   const [mf, bf] = await Promise.all([
     picks.some((p) => p.kind === "company")
-      ? prisma.modelFinancials.findMany({ where: where("company"), select: { ticker: true, updateDate: true, year: true, revenue: true, ebitda: true, ebit: true, netIncome: true, payout: true } })
+      ? prisma.modelFinancials.findMany({ where: where("company"), select: { ticker: true, updateDate: true, year: true, revenue: true, ebitda: true, ebit: true, netIncome: true, payout: true, dividend: true } })
       : [],
     picks.some((p) => p.kind === "bank")
-      ? prisma.bankFinancials.findMany({ where: where("bank"), select: { ticker: true, updateDate: true, year: true, revenue: true, controllingNetIncome: true, payout: true } })
+      ? prisma.bankFinancials.findMany({ where: where("bank"), select: { ticker: true, updateDate: true, year: true, revenue: true, controllingNetIncome: true, payout: true, dividend: true } })
       : [],
   ]);
   for (const r of mf) {
     byKey.get(keyOf(r.ticker, r.updateDate))?.years.set(r.year, {
-      revenue: r.revenue, ebitda: r.ebitda, ebit: r.ebit, utilidad: r.netIncome, payout: r.payout,
+      revenue: r.revenue, ebitda: r.ebitda, ebit: r.ebit, utilidad: r.netIncome, payout: r.payout, dividend: r.dividend,
     });
   }
   // Bancos: sin EBITDA ni EBIT; la utilidad es la controladora.
   for (const r of bf) {
     byKey.get(keyOf(r.ticker, r.updateDate))?.years.set(r.year, {
-      revenue: r.revenue, ebitda: null, ebit: null, utilidad: r.controllingNetIncome, payout: r.payout,
+      revenue: r.revenue, ebitda: null, ebit: null, utilidad: r.controllingNetIncome, payout: r.payout, dividend: r.dividend,
     });
   }
   return latest;

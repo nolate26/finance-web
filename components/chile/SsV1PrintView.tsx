@@ -151,14 +151,14 @@ export default function SsV1PrintView(p: PrintProps) {
           .pr-sub { font-size: 6.5pt; color: rgba(13,13,56,0.6); }
           table.pr { border-collapse: collapse; width: 100%; table-layout: auto; }
           .pr-th { font-size: 5.3pt; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 1.2pt 2.2pt; white-space: nowrap; line-height: 1.15; }
-          .pr-th-group { background: ${INK}; color: #fff; text-align: center; border-left: 0.5pt solid rgba(255,255,255,0.25); }
+          .pr-th-group { background: ${INK}; color: #fff; text-align: center; border-left: 1.2pt solid rgba(255,255,255,0.55); }
           .pr-th-left { background: ${INK}; color: #fff; text-align: left; vertical-align: bottom; min-width: 88pt; }
           .pr-th-col { color: ${INK}; background: #EEF1FA; border-bottom: 1pt solid ${INK}; }
-          .pr-th-col.pr-first { border-left: 0.8pt solid ${GROUP_RULE}; }
+          .pr-th-col.pr-first { border-left: 1.2pt solid ${GROUP_RULE}; }
           .pr-td { font-size: 5.9pt; font-family: ${FONT_SECONDARY}; font-variant-numeric: tabular-nums; padding: 0.7pt 2.2pt; white-space: nowrap; border-bottom: 0.35pt solid ${RULE_SOFT}; line-height: 1.15; }
           /* Divisoria entre grupos de columnas: misma alfa que en pantalla (GROUP_RULE),
              algo más gruesa porque a 6pt una hairline de 0.5pt desaparece al imprimir. */
-          .pr-td.pr-first { border-left: 0.8pt solid ${GROUP_RULE}; }
+          .pr-td.pr-first { border-left: 1.2pt solid ${GROUP_RULE}; }
           .pr-td-left { font-family: ${FONT_PRIMARY}; text-align: left; }
           .pr-name { font-size: 6.2pt; font-weight: 700; }
           .pr-tk { font-family: ${FONT_SECONDARY}; font-weight: 400; font-size: 5pt; color: rgba(13,13,56,0.55); margin-left: 3pt; }

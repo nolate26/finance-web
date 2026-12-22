@@ -9,7 +9,7 @@
 export const EDIT_BG = "rgba(255,107,6,0.30)";
 export const EDIT_BORDER = "#FF6B06";
 
-/** Divisoria vertical entre grupos de columnas. */
-export const GROUP_RULE = "rgba(13,13,56,0.22)";
+/** Divisoria vertical entre grupos de columnas (2px en pantalla, 1.2pt en papel). */
+export const GROUP_RULE = "rgba(13,13,56,0.55)";
 /** Divisoria horizontal entre secciones del orden por sector. */
 export const SECTION_RULE = "rgba(13,13,56,0.30)";

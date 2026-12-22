@@ -13,6 +13,7 @@ import {
 } from "@/lib/ssFichaModel";
 import { loadSsUniverse } from "@/lib/ssUniverse";
 import { AGG_TICKER_LIST } from "@/lib/ssReturnTickers";
+import { SS_DIV_YEARS } from "@/lib/ssDivYears";
 
 export const dynamic = "force-dynamic";
 
@@ -120,7 +121,14 @@ export interface SsV1Company {
   ebitda2027E:   number | null;
   utilidad2026E: number | null;
   utilidad2027E: number | null;
+  // Payout 2027 (sin signo). Lo usa Resumen de Resultados; Stock Selection usa `divs`.
   payout:        number | null;
+  /**
+   * Dividendos por año de SS_DIV_YEARS (lib/ssDivYears), en ese orden. payout = payout(Y) del
+   * modelo, sin signo; amount = |dividendo(Y)| del modelo, o si no lo trae
+   * máx(payout × utilidad(Y−1), 0); en projCurrency y millones. Sin modelo → nulls.
+   */
+  divs: { year: number; payout: number | null; amount: number | null }[];
 
   // Recomendación a nivel compañía: header del último modelo — fila single (en duales, vacía)
   rec:     string | null;
@@ -297,9 +305,10 @@ export async function GET(request: NextRequest) {
   try {
     const [fichaFunds, modelPicks, universe, empresas] = await Promise.all([
       // Fundamentales de la ficha y proyecciones/Rec/TP del modelo. Del modelo basta el año
-      // reportado (para medir la escala) y los dos proyectados.
+      // reportado (para medir la escala), los dos proyectados y, por dividendos, cada año de
+      // SS_DIV_YEARS con su año anterior (payout(Y) × utilidad(Y−1)).
       loadFichaFunds(),
-      loadModelPicks([PROJ_Y0 - 1, PROJ_Y0, PROJ_Y1]),
+      loadModelPicks([...new Set([PROJ_Y0 - 1, PROJ_Y0, PROJ_Y1, ...SS_DIV_YEARS.flatMap((y) => [y - 1, y])])]),
       // Qué compañías tiene la vista: stock_selection_orden + sembradas (lib/ssUniverse).
       loadSsUniverse(),
       prisma.empresasIndustriasV2.findMany({
@@ -655,8 +664,23 @@ export async function GET(request: NextRequest) {
         utilidad2026E: modelVal(PROJ_Y0, "utilidad"),
         utilidad2027E: modelVal(PROJ_Y1, "utilidad"),
         payout: modelPayout == null ? null : Math.abs(modelPayout),
+        divs: [],
       };
       applyOverrides(co); // capa de overrides de admin (in place)
+      // Dividendo del año Y: el que trae el modelo para ese año (|dividend(Y)|, escalado). No
+      // todos los modelos definen el payout igual (Copec lo aplica sobre la utilidad del mismo
+      // año, LTM 2026 trae payout 0 y paga 227), así que el monto del modelo manda. Sólo si el
+      // modelo no trae la línea: payout(Y) × utilidad(Y−1) — con la utilidad corregida por
+      // override de admin si la base es 2026E/2027E (va después de applyOverrides).
+      const niOf = (y: number): number | null =>
+        y === PROJ_Y0 ? co.utilidad2026E : y === PROJ_Y1 ? co.utilidad2027E : modelVal(y, "utilidad");
+      co.divs = SS_DIV_YEARS.map((year) => {
+        const my = model?.years.get(year);
+        const payout = my?.payout == null ? null : Math.abs(my.payout);
+        if (my?.dividend != null && scale != null) return { year, payout, amount: Math.abs(my.dividend) * scale };
+        const niPrev = niOf(year - 1);
+        return { year, payout, amount: payout == null || niPrev == null ? null : Math.max(payout * niPrev, 0) };
+      });
       companies.push(co);
     }
     companies.sort((a, b) => a.company.localeCompare(b.company));

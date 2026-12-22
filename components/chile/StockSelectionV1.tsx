@@ -17,6 +17,11 @@ import type { IndexMembershipPayload } from "@/app/api/chile/index-membership/ro
 import type { CarterasPayload } from "@/app/api/chile/carteras/route";
 import { normBBG } from "@/lib/bbg";
 import { PATRIA, FONT_SECONDARY, TEXT } from "@/lib/patriaTheme";
+import { SS_DIV_YEARS } from "@/lib/ssDivYears";
+
+// Columnas de dividendos por año (ver lib/ssDivYears): "Pol 26E" / "Yield 26E".
+const yy = (y: number) => String(y).slice(2) + "E";
+const divYieldKey = (y: number) => `divYield${y}`;
 
 // Naranja para la celda editada a mano (override): EDIT_BG / EDIT_BORDER en ./ssTokens.
 // Sólo la celda directa del campo, no sus derivadas — la regla vive en lib/ssOverrideFields
@@ -32,10 +37,12 @@ const TEXT2 = TEXT.label;
 const TEXT3 = TEXT.muted;
 const BORDER = "rgba(13,13,56,0.09)";
 // Divisorias estructurales (GROUP_RULE / SECTION_RULE en ./ssTokens): se ven igual en
-// pantalla y en el PDF. Entre grupos de columnas, una vertical a 0.22 — la de 0.09 que
+// pantalla y en el PDF. Entre grupos de columnas, una vertical de 2px a 0.55 — la de 0.09 que
 // separa filas se pierde en cuanto la tabla se llena de números. Entre secciones del
 // orden, una horizontal más gruesa.
 const SECTION_BORDER = `2px solid ${SECTION_RULE}`; // separador entre secciones del orden fijo
+const GROUP_BORDER = `2px solid ${GROUP_RULE}`;     // separador entre grupos de columnas
+const GROUP_BORDER_HEAD = "2px solid rgba(255,255,255,0.55)"; // mismo corte sobre la fila navy
 // ── Chrome de la tabla — Manual de Identidad PATRIA ─────────────────────────────
 const NAVY = PATRIA.darkBlue;   // Regla 1 — fila 1 del encabezado
 const NAVY_BAND = PATRIA.kingBlue; // Regla 2 — banda alterna por grupo
@@ -116,8 +123,8 @@ const isNM = (v: number | null | undefined): boolean => v != null && !isFinite(v
 
 const fmtMn = (v: number | null | undefined): string =>
   v == null ? "—" : !isFinite(v) ? "NM" : Math.abs(v) >= 100 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1);
-const fmtX = (v: number | null | undefined): string =>
-  v == null ? "—" : !isFinite(v) || v <= 0 ? "NM" : v.toFixed(1) + "x";
+const fmtX = (v: number | null | undefined, decimals = 1): string =>
+  v == null ? "—" : !isFinite(v) || v <= 0 ? "NM" : v.toFixed(decimals) + "x";
 const fmtPrice = (v: number | null | undefined): string =>
   v == null || !isFinite(v) ? "—" : v.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const pct = (v: number | null | undefined): { text: string; color: string } => {
@@ -169,6 +176,14 @@ const fmtDate = (d: string | null): string => {
   const [y, m, day] = d.split("-");
   return y && m && day ? `${day}/${m}/${y.slice(2)}` : d;
 };
+// Modelo desactualizado: fecha (YYYY-MM-DD) anterior a hoy menos 3 meses calendario.
+const STALE_MONTHS = 3;
+const isStaleDate = (d: string | null): boolean => {
+  if (!d) return false;
+  const cut = new Date();
+  cut.setMonth(cut.getMonth() - STALE_MONTHS);
+  return d < cut.toISOString().slice(0, 10);
+};
 
 // El orden fijo por sector vive en lib/chileCompanyOrder.ts.
 
@@ -180,7 +195,10 @@ interface Alloc {
   ebitdaLtmUsd: number | null; ebitda26Usd: number | null; ebitda27Usd: number | null;
   utilLtmUsd: number | null; util26Usd: number | null; util27Usd: number | null; revLtmUsd: number | null;
   ebitLtmUsd: number | null; ebitdaN: number | null; ebitdaN4: number | null; utilidadN: number | null;
-  utilidadN4: number | null; payout: number | null;
+  utilidadN4: number | null;
+  // Dividendo estimado por año de SS_DIV_YEARS (USD mn). Aditivo: se prorratea por serie y se
+  // suma en índices y fondos; el yield sale de Σdividendos / ΣM.Cap.
+  divUsd: Record<number, number | null>;
   // Sumandos APAREADOS de las variaciones de EBITDA. Un miembro entra al numerador y al
   // denominador sólo si tiene los DOS términos; si no, el crecimiento del índice saldría
   // sesgado (una compañía sumando en 27E pero no en 26E infla el numerador).
@@ -195,8 +213,13 @@ function computeV(mcap: number | null, a: Alloc): Record<string, number | null> 
   const nopat = a.ebitLtmUsd != null ? a.ebitLtmUsd * (1 - 0.27) : null;
   const icN4 = a.equityN4Usd != null && a.debtN4Usd != null ? a.equityN4Usd + a.debtN4Usd + (a.minorityN4Usd ?? 0) : null;
   const icN = a.dn != null && a.equityNUsd != null ? a.dn + a.equityNUsd + (a.minorityNUsd ?? 0) : null;
-  const dividendos = a.payout != null && a.util26Usd != null ? Math.max(a.payout * a.util26Usd, 0) : null;
+  const divYields: Record<string, number | null> = {};
+  for (const y of SS_DIV_YEARS) {
+    const d = a.divUsd[y];
+    divYields[divYieldKey(y)] = d != null && mcap != null && mcap > 0 ? d / mcap : null;
+  }
   return {
+    ...divYields,
     mcap, dn: a.dn, fv,
     ebitdaN4: a.ebitdaN4, ebitdaN: a.ebitdaN, ebitdaVar: varOf(a.ebitdaN, a.ebitdaN4),
     utilidadN4: a.utilidadN4, utilidadN: a.utilidadN, utilVar: varOf(a.utilidadN, a.utilidadN4),
@@ -210,7 +233,6 @@ function computeV(mcap: number | null, a: Alloc): Record<string, number | null> 
     pbv: mult(mcap, a.equityNUsd),
     roeLtm: rate(a.utilLtmUsd, a.equityN4Usd), roe26: rate(a.util26Usd, a.equityNUsd),
     fvs: mult(fv, a.revLtmUsd),
-    divYield: dividendos != null && mcap != null && mcap > 0 ? dividendos / mcap : null,
     roic: rate(nopat, icN4), fvic: mult(fv, icN),
   };
 }
@@ -220,7 +242,7 @@ function computeV(mcap: number | null, a: Alloc): Record<string, number | null> 
 // definiciones de columna: lo que se imprime es exactamente lo que se ve.
 export interface DisplayRow {
   company: string; tickerBBG: string | null; ssCurrency: "CLP" | "USD"; industria: string | null;
-  payout: number | null;    // payout del modelo del analista, decimal 0..1
+  payouts: Record<number, number | null>; // payout del modelo por año de SS_DIV_YEARS, decimal 0..1
   rec: string | null;       // recomendación del header del último modelo del analista
   recDate: string | null;   // YYYY-MM-DD
   tp: number | null;        // target price, moneda del listado (sin conv)
@@ -239,10 +261,10 @@ export interface DisplayRow {
   fichaTicker?: string | null;
 }
 // Unidad agregable para el sumaproducto por índice: los primitivos aditivos (Alloc en
-// USD mn) + su M.Cap + su dividendo estimado. `key` = nombre normalizado (single/consol
+// USD mn, dividendos incluidos) + su M.Cap. `key` = nombre normalizado (single/consol
 // por nombre base; series por "nombre-a"/"nombre-b").
 const RET_FIELDS = ["retMonth", "retYtd", "retYear", "ret3y", "ret5y"] as const;
-interface AggUnit { alloc: Alloc; mcap: number | null; dividendos: number | null }
+interface AggUnit { alloc: Alloc; mcap: number | null }
 interface UnitEntry { key: string; u: AggUnit }
 export interface CompanyGroup { cons: DisplayRow; series: DisplayRow[]; units: UnitEntry[] }
 
@@ -276,9 +298,6 @@ export function buildUnitByTicker(companies: SsV1Company[]): Map<string, TickerU
   }
   return m;
 }
-
-const dividendosOf = (a: Alloc): number | null =>
-  a.payout != null && a.util26Usd != null ? Math.max(a.payout * a.util26Usd, 0) : null;
 
 /**
  * Fracción de la compañía que corresponde a una serie A/B (acciones de la serie / acciones
@@ -321,7 +340,7 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
     revLtmUsd: conv(c.revenueLtm, ss), ebitLtmUsd: conv(c.ebitLtm, ss),
     ebitdaN: conv(c.ebitdaN, ss), ebitdaN4: conv(c.ebitdaN4, ss),
     utilidadN: conv(c.utilidadN, ss), utilidadN4: conv(c.utilidadN4, ss),
-    payout: c.payout,
+    divUsd: Object.fromEntries(SS_DIV_YEARS.map((y) => [y, conv(c.divs?.find((d) => d.year === y)?.amount ?? null, pj)])),
     ...pairs(
       // LTM estricto (los 4 trimestres presentes) de n y de n-4. El LTM "laxo" que se
       // muestra como monto no sirve de base: compararía 9 meses contra 12.
@@ -335,12 +354,16 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
   // así que no se puede prorratear → celdas vacías. Antes se usaba w = 0 y la serie mostraba
   // ceros (Aguas), que parecen un dato real.
   const scaleAlloc = (w: number | null): Alloc => {
-    const out = {} as Alloc;
+    const sc = (x: number | null) => (x == null || w == null ? null : x * w);
+    const out = {} as Record<string, unknown>;
     (Object.keys(whole) as (keyof Alloc)[]).forEach((k) => {
-      out[k] = k === "payout" ? whole[k] : whole[k] == null || w == null ? null : (whole[k] as number) * w;
+      if (k !== "divUsd") out[k] = sc(whole[k] as number | null);
     });
-    return out;
+    out.divUsd = Object.fromEntries(SS_DIV_YEARS.map((y) => [y, sc(whole.divUsd[y] ?? null)]));
+    return out as unknown as Alloc;
   };
+  const payouts: Record<number, number | null> =
+    Object.fromEntries(SS_DIV_YEARS.map((y) => [y, c.divs?.find((d) => d.year === y)?.payout ?? null]));
 
   const seriesMcaps = c.series.map((s) => mcapOf(s, tc));
   const mcapConsol = seriesMcaps.some((m) => m != null) ? seriesMcaps.reduce((a: number, m) => a + (m ?? 0), 0) : null;
@@ -360,15 +383,15 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
     const s = c.series[0];
     const v = withPriceFields(computeV(seriesMcaps[0], whole), s);
     return {
-      cons: { ...src, company: c.company, tickerBBG: c.tickerBBG, ssCurrency: ss, industria: c.industria, payout: c.payout, rec: c.rec, recDate: c.recDate, tp: c.tp, label: "", kind: "single", seriesBBG: c.tickerBBG, v, overrides: ovr, retAsOf: s?.retAsOf ?? null },
+      cons: { ...src, company: c.company, tickerBBG: c.tickerBBG, ssCurrency: ss, industria: c.industria, payouts, rec: c.rec, recDate: c.recDate, tp: c.tp, label: "", kind: "single", seriesBBG: c.tickerBBG, v, overrides: ovr, retAsOf: s?.retAsOf ?? null },
       series: [],
-      units: [{ key: base, u: { alloc: whole, mcap: seriesMcaps[0], dividendos: dividendosOf(whole) } }],
+      units: [{ key: base, u: { alloc: whole, mcap: seriesMcaps[0] } }],
     };
   }
 
   // Consolidada (whole, M.Cap = Σ series)
   const consV = withPriceFields(computeV(mcapConsol, whole), null);
-  const cons: DisplayRow = { ...src, company: c.company, tickerBBG: c.tickerBBG, ssCurrency: ss, industria: c.industria, payout: c.payout, rec: c.rec, recDate: c.recDate, tp: c.tp, label: "", kind: "consolidated", seriesBBG: c.tickerBBG, v: consV, overrides: ovr };
+  const cons: DisplayRow = { ...src, company: c.company, tickerBBG: c.tickerBBG, ssCurrency: ss, industria: c.industria, payouts, rec: c.rec, recDate: c.recDate, tp: c.tp, label: "", kind: "consolidated", seriesBBG: c.tickerBBG, v: consV, overrides: ovr };
 
   // Series A/B (prorateadas por acciones). Cada serie es también una unidad agregable.
   const seriesUnits: UnitEntry[] = [];
@@ -376,12 +399,12 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
     const w = seriesWeight(s, c);
     const sAlloc = scaleAlloc(w);
     const v = withPriceFields(computeV(seriesMcaps[i], sAlloc), s);
-    seriesUnits.push({ key: `${base}-${s.label.toLowerCase()}`, u: { alloc: sAlloc, mcap: seriesMcaps[i], dividendos: dividendosOf(sAlloc) } });
-    return { ...src, company: c.company, tickerBBG: c.tickerBBG, ssCurrency: ss, industria: c.industria, payout: c.payout, rec: s.rec ?? null, recDate: s.recDate ?? null, tp: s.tp ?? null, label: s.label, kind: "series", seriesBBG: s.bbg, v, overrides: ovr, retAsOf: s.retAsOf ?? null };
+    seriesUnits.push({ key: `${base}-${s.label.toLowerCase()}`, u: { alloc: sAlloc, mcap: seriesMcaps[i] } });
+    return { ...src, company: c.company, tickerBBG: c.tickerBBG, ssCurrency: ss, industria: c.industria, payouts, rec: s.rec ?? null, recDate: s.recDate ?? null, tp: s.tp ?? null, label: s.label, kind: "series", seriesBBG: s.bbg, v, overrides: ovr, retAsOf: s.retAsOf ?? null };
   });
 
   // Unidades: consolidada (por nombre base) + cada serie (nombre-a / nombre-b).
-  const units: UnitEntry[] = [{ key: base, u: { alloc: whole, mcap: mcapConsol, dividendos: dividendosOf(whole) } }, ...seriesUnits];
+  const units: UnitEntry[] = [{ key: base, u: { alloc: whole, mcap: mcapConsol } }, ...seriesUnits];
 
   return { cons, series, units };
 }
@@ -391,14 +414,14 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
 // los primitivos aditivos (Alloc, M.Cap, dividendos) y los múltiplos salen de esas sumas
 // con el mismo computeV que usa cada fila. Alias sqm→soquimich para machear los nombres
 // de index_membership con las unidades de Stock Selection.
-const ALLOC_SUM_FIELDS: (keyof Alloc)[] = [
+const ALLOC_SUM_FIELDS: Exclude<keyof Alloc, "divUsd">[] = [
   "dn", "debtN4Usd", "equityNUsd", "equityN4Usd", "minorityNUsd", "minorityN4Usd",
   "ebitdaLtmUsd", "ebitda26Usd", "ebitda27Usd", "utilLtmUsd", "util26Usd", "util27Usd",
   "revLtmUsd", "ebitLtmUsd", "ebitdaN", "ebitdaN4", "utilidadN", "utilidadN4",
   "ebLtmVarNum", "ebLtmVarDen", "eb26VarNum", "eb26VarDen", "eb27VarNum", "eb27VarDen",
 ];
 const emptyAlloc = (): Alloc => {
-  const a = { payout: null } as Alloc;
+  const a = { divUsd: {} } as Alloc;
   for (const f of ALLOC_SUM_FIELDS) a[f] = null;
   return a;
 };
@@ -406,6 +429,12 @@ const addAlloc = (target: Alloc, src: Alloc, w: number): void => {
   for (const f of ALLOC_SUM_FIELDS) {
     const add = src[f] != null ? (src[f] as number) * w : 0;
     if (add !== 0 || target[f] != null) target[f] = (target[f] ?? 0) + add;
+  }
+  // Dividendos: un 0 explícito (política 0%) también cuenta, para que un índice de puro
+  // dividendo cero muestre 0% y no "—". Sin dato en ningún miembro → null.
+  for (const y of SS_DIV_YEARS) {
+    const d = src.divUsd[y];
+    if (d != null) target.divUsd[y] = (target.divUsd[y] ?? 0) + d * w;
   }
 };
 const UNIT_ALIAS: Record<string, string> = { sqm: "soquimich" };
@@ -442,7 +471,7 @@ function computeIndexAggregates(
   aggReturns: Record<string, AggReturn> | undefined,
 ): IndexAggRow[] {
   if (!membership) return [];
-  interface Acc { alloc: Alloc; mcap: number | null; div: number; count: number }
+  interface Acc { alloc: Alloc; mcap: number | null; count: number }
   const acc = new Map<string, Acc>();
   for (const key of Object.keys(membership.weights)) {
     let parsed: [string, string];
@@ -453,10 +482,9 @@ function computeIndexAggregates(
     const unit = unitMap.get(toUnitKey(co));
     if (!unit) continue;
     let a = acc.get(idx);
-    if (!a) { a = { alloc: emptyAlloc(), mcap: null, div: 0, count: 0 }; acc.set(idx, a); }
+    if (!a) { a = { alloc: emptyAlloc(), mcap: null, count: 0 }; acc.set(idx, a); }
     addAlloc(a.alloc, unit.alloc, w);
     if (unit.mcap != null) a.mcap = (a.mcap ?? 0) + unit.mcap * w;
-    if (unit.dividendos != null) a.div += unit.dividendos * w;
     a.count++;
   }
   return membership.indices.map((idx) => {
@@ -464,8 +492,7 @@ function computeIndexAggregates(
     const lvl = indexLevels?.[idx];
     const { retV, src } = aggReturnOf(indexTicker(idx), aggReturns);
     if (!a) return { index: idx, count: 0, v: retV, ...src };
-    const v = computeV(a.mcap, a.alloc);
-    v.divYield = a.mcap != null && a.mcap > 0 ? a.div / a.mcap : null; // payout no agrega; se usa Σdividendos
+    const v = computeV(a.mcap, a.alloc); // yield = Σdividendos / ΣM.Cap (el payout no agrega)
     // Precio: nivel real del índice (sólo IPSA/IGPA lo tienen; el resto queda en blanco).
     v.price = lvl?.price ?? null;
     Object.assign(v, retV);
@@ -513,13 +540,13 @@ function computeFundAggregates(
 ): FundAggRow[] {
   if (!carteras?.fondos.length) return [];
   interface Acc {
-    alloc: Alloc; mcap: number | null; div: number; count: number; missing: number;
+    alloc: Alloc; mcap: number | null; count: number; missing: number;
     ltm: EbAcc; y26: EbAcc; y27: EbAcc;
   }
   const acc = new Map<string, Acc>();
   const get = (fondo: string): Acc => {
     let a = acc.get(fondo);
-    if (!a) { a = { alloc: emptyAlloc(), mcap: null, div: 0, count: 0, missing: 0, ltm: emptyEb(), y26: emptyEb(), y27: emptyEb() }; acc.set(fondo, a); }
+    if (!a) { a = { alloc: emptyAlloc(), mcap: null, count: 0, missing: 0, ltm: emptyEb(), y26: emptyEb(), y27: emptyEb() }; acc.set(fondo, a); }
     return a;
   };
 
@@ -540,7 +567,6 @@ function computeFundAggregates(
     const w = held / ref.shares;
     addAlloc(a.alloc, unit.alloc, w);
     if (unit.mcap != null) a.mcap = (a.mcap ?? 0) + unit.mcap * w;
-    if (unit.dividendos != null) a.div += unit.dividendos * w;
     addEb(a.ltm, unit, w, unit.alloc.ebitdaLtmUsd != null);
     addEb(a.y26, unit, w, unit.alloc.ebitda26Usd  != null);
     addEb(a.y27, unit, w, unit.alloc.ebitda27Usd  != null);
@@ -551,9 +577,8 @@ function computeFundAggregates(
     const a = acc.get(fondo);
     const { retV, src } = aggReturnOf(fundTicker(fondo), aggReturns);
     if (!a) return { fondo, count: 0, missing: 0, v: retV, ...src };
-    const v = computeV(a.mcap, a.alloc);
     // payout no agrega: el yield sale de la suma de dividendos estimados sobre el M.Cap.
-    v.divYield = a.mcap != null && a.mcap > 0 ? a.div / a.mcap : null;
+    const v = computeV(a.mcap, a.alloc);
     // FV/EBITDA con el subconjunto que sí reporta EBITDA en cada horizonte.
     v.fvEbitdaLtm = mult(fvEb(a.ltm), a.alloc.ebitdaLtmUsd);
     v.fvEbitda26  = mult(fvEb(a.y26), a.alloc.ebitda26Usd);
@@ -571,13 +596,13 @@ const IDX_GROUP_IDS = ["price", "ret", "size", "ebitdaRep", "utilRep", "ebitdaUs
 // Columnas de un grupo en la tabla agregada: TODAS (sin respetar el colapso), salvo Pol Div
 // (dentro de "div", no agrega) y el bloque de EBITDA, que va como crecimiento.
 const idxCols = (g: Group): ColDef[] =>
-  g.id === "div"       ? g.cols.filter((c) => c.id !== "polDiv")
+  g.id === "div"       ? g.cols.filter((c) => !c.id.startsWith("polDiv"))
   : g.id === "ebitdaUsd" ? IDX_EBITDA_VAR_COLS
   : g.cols;
 // Una fila agregada (índice o fondo) con la forma de DisplayRow, para reusar los renders.
 const aggRow = (name: string, v: Record<string, number | null>): DisplayRow => ({
   company: name, tickerBBG: null, ssCurrency: "USD", industria: null,
-  payout: null, rec: null, recDate: null, tp: null, label: "", kind: "single", seriesBBG: null, v,
+  payouts: {}, rec: null, recDate: null, tp: null, label: "", kind: "single", seriesBBG: null, v,
 });
 
 // ── Column model ─────────────────────────────────────────────────────────────────
@@ -628,9 +653,9 @@ function buildGroups(ytdN: string | null, ytdP: string | null, returnsAsOf: stri
     render: (r) => ({ text: fmtMn(r.v[id]), color: r.v[id] == null || isNM(r.v[id]) ? NM_TEXT : color }),
   });
   // Múltiplos: monocromo. fmtX ya devuelve "NM" para valores no positivos.
-  const xCol = (id: string, label: string, color = TEXT1): ColDef => ({
+  const xCol = (id: string, label: string, color = TEXT1, decimals = 1): ColDef => ({
     id, label, align: "right", sortVal: num(id),
-    render: (r) => ({ text: fmtX(r.v[id]), color: r.v[id] == null || isNM(r.v[id]) || (r.v[id] as number) <= 0 ? NM_TEXT : color }),
+    render: (r) => ({ text: fmtX(r.v[id], decimals), color: r.v[id] == null || isNM(r.v[id]) || (r.v[id] as number) <= 0 ? NM_TEXT : color }),
   });
   const pctCol = (id: string, label: string): ColDef => ({
     id, label, align: "right", sortVal: num(id),
@@ -658,18 +683,26 @@ function buildGroups(ytdN: string | null, ytdP: string | null, returnsAsOf: stri
     { id: "utilUsd", title: "Utilidad", hint: "Utilidad LTM y estimada 2026E / 2027E — USD mn", collapsible: true, primary: "utilLtmUsd", cols: [mnCol("utilLtmUsd", "LTM"), mnCol("util26Usd", "2026E"), mnCol("util27Usd", "2027E")] },
     { id: "pu", title: "P/U", collapsible: true, primary: "pu26", cols: [xCol("puLtm", "LTM"), xCol("pu26", "2026E"), xCol("pu27", "2027E")] },
     { id: "otros", title: "Otros", hint: "Otros múltiplos: P/BV · ROE · FV/S", collapsible: true, primary: "pbv", cols: [
-      xCol("pbv", "P/BV"), pctCol("roeLtm", "ROE LTM"), pctCol("roe26", "ROE 26E"), xCol("fvs", "FV/S"),
+      xCol("pbv", "P/BV", TEXT1, 2), pctCol("roeLtm", "ROE LTM"), pctCol("roe26", "ROE 26E"), xCol("fvs", "FV/S"),
     ] },
-    { id: "div", title: "Dividendos", collapsible: true, primary: "divYield", cols: [
-      { id: "polDiv", label: "Pol Div", align: "right", sortVal: (r) => r.payout, render: (r) => ({ text: r.payout != null ? (r.payout * 100).toFixed(0) + "%" : "—", color: r.payout != null ? NUM : NM_TEXT }) },
-      { id: "divYield", label: "Yield 26E", align: "right", sortVal: num("divYield"), render: (r) => ({ text: yld(r.v.divYield), color: r.v.divYield == null ? NM_TEXT : TEXT1, weight: 600 }) },
-    ] },
+    // Un par Pol Div + Yield por año de SS_DIV_YEARS (lib/ssDivYears: el único lugar a tocar).
+    { id: "div", title: "Dividendos", hint: `Política de dividendos y yield ${SS_DIV_YEARS.map(yy).join(" / ")}: cada año con su propio dividendo`,
+      collapsible: true, primary: divYieldKey(SS_DIV_YEARS[0]), cols: SS_DIV_YEARS.flatMap((y): ColDef[] => [
+      { id: `polDiv${y}`, label: `Pol ${yy(y)}`, align: "right", sortVal: (r) => r.payouts[y] ?? null, render: (r) => {
+        const p = r.payouts[y];
+        return { text: p != null ? (p * 100).toFixed(0) + "%" : "—", color: p != null ? NUM : NM_TEXT };
+      } },
+      { id: divYieldKey(y), label: `Yield ${yy(y)}`, align: "right", sortVal: num(divYieldKey(y)), render: (r) => ({ text: yld(r.v[divYieldKey(y)]), color: r.v[divYieldKey(y)] == null ? NM_TEXT : TEXT1, weight: 600 }) },
+    ]) },
     { id: "roicG", title: "ROIC", hint: "Retorno sobre capital: ROIC LTM y FV/IC", collapsible: true, primary: "roic", cols: [
       pctCol("roic", "ROIC LTM"), xCol("fvic", "FV/IC"),
     ] },
     { id: "rec", title: "Recomendación", collapsible: true, primary: "rec", cols: [
       { id: "rec", label: "Rec.", align: "left", sortVal: (r) => r.rec, render: (r) => recCell(r.rec) },
-      { id: "recDate", label: "Date", align: "center", sortVal: (r) => r.recDate, render: (r) => ({ text: fmtDate(r.recDate), color: r.recDate ? TEXT2 : NM_TEXT }) },
+      { id: "recDate", label: "Date", align: "center", sortVal: (r) => r.recDate, render: (r) => (
+        !r.recDate ? { text: "—", color: NM_TEXT }
+        : isStaleDate(r.recDate) ? { text: fmtDate(r.recDate), color: NEG, weight: 700 }
+        : { text: fmtDate(r.recDate), color: TEXT2 }) },
       { id: "tp", label: "TP", align: "right", sortVal: (r) => r.tp, render: (r) => ({ text: r.tp != null ? fmtPrice(r.tp) : "—", color: r.tp != null ? TEXT1 : NM_TEXT, weight: 600 }) },
     ] },
   ];
@@ -691,7 +724,7 @@ const PHONE_SUMMARY_UNPRICED: PhoneCol[] = [
 ];
 // Índices y fondos: no tienen recomendación; el resumen son los múltiplos.
 const PHONE_SUMMARY_IDX: PhoneCol[] = [
-  { id: "mcap", label: "M.Cap" }, { id: "fvEbitda26", label: "FV/EB 26E" }, { id: "pu26", label: "P/U 26E" }, { id: "divYield", label: "Yld 26E" },
+  { id: "mcap", label: "M.Cap" }, { id: "fvEbitda26", label: "FV/EB 26E" }, { id: "pu26", label: "P/U 26E" }, { id: divYieldKey(SS_DIV_YEARS[0]), label: `Yld ${yy(SS_DIV_YEARS[0])}` },
 ];
 const PHONE_SUMMARY_ID = "resumen";
 /** Título corto del chip: "Retornos · al 16/10/26" → "Retornos". */
@@ -1070,8 +1103,9 @@ export default function StockSelectionV1() {
       { k: "FV/S", f: "FV / Ventas LTM" },
     ] },
     { title: "Dividendos", items: [
-      { k: "Pol Div", v: "payout del modelo para 2027 (dividendo 2027 / utilidad 2026), en %, sin signo. Es el que se aplica sobre la Utilidad 2026E." },
-      { k: "Yield 26E", f: "máx(payout × Utilidad 2026E, 0) / M.Cap", v: "dividendo estimado sobre el M.Cap." },
+      { k: `Pol ${SS_DIV_YEARS.map(yy).join(" · ")}`, v: "payout del modelo para ESE año, en %, sin signo (tal como lo trae el modelo del analista)." },
+      { k: `Yield ${SS_DIV_YEARS.map(yy).join(" · ")}`, f: "Dividendo del año / M.Cap", v: "dividendo que el modelo proyecta para ese año (sin signo, → USD) sobre el M.Cap. Si el modelo no trae la línea de dividendos: máx(payout del año × utilidad del año anterior, 0). En índices y fondos: Σ dividendos / Σ M.Cap." },
+      { k: "Años", v: "se cambian en lib/ssDivYears.ts (SS_DIV_YEARS): un par de columnas por año." },
     ] },
     { title: "ROIC — retorno sobre capital", items: [
       { k: "ROIC LTM", f: "NOPAT / Capital invertido (n-4)", v: "NOPAT = EBIT LTM × (1 − 27%). Capital invertido (n-4) = Patrimonio + Deuda neta + Interés minoritario, todo del período n-4 y en USD." },
@@ -1079,7 +1113,7 @@ export default function StockSelectionV1() {
     ] },
     { title: "Recomendación", items: [
       { k: "Rec.", v: "recomendación del último modelo del analista, la misma que muestra su modelo en Deep Dive (model_headers / bank_headers.recc: Buy / Hold / Sell → Comprar / Mantener / Vender), cruzada por ticker Bloomberg. Si el modelo no trae recomendación, va vacía. En las de doble serie sólo se marca la serie que tiene modelo (Andina → serie B); la otra serie y la fila consolidada van vacías. Sin modelo: vacía." },
-      { k: "Date", v: "fecha del último modelo (update_date)." },
+      { k: "Date", v: "fecha del último modelo (update_date). En rojo si tiene más de 3 meses: el analista no lo ha actualizado." },
       { k: "TP", v: "precio objetivo del último modelo, en la moneda de cotización (sin convertir por TC). En las de doble serie, en la serie que tiene modelo." },
     ] },
     { title: "Fondos — sumaproducto por participación", wide: true, items: [
@@ -1117,7 +1151,7 @@ export default function StockSelectionV1() {
         return (
           <td key={col.id}
             title={g.id === "ret" && r.retAsOf ? `Retorno al ${fmtDate(r.retAsOf)} · Bloomberg` : undefined}
-            style={{ padding: isPhone ? (r.kind === "series" ? "4px 6px" : "7px 6px") : r.kind === "series" ? "3px 7px" : "5px 7px", textAlign: col.align ?? "right", fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", fontSize: isPhone ? (r.kind === "series" ? 11 : 12) : r.kind === "series" ? 10 : 10.5, color: out.color ?? TEXT1, fontWeight: edited ? 700 : out.weight ?? 400, borderBottom: `1px solid ${BORDER}`, borderTop: topBorder ? SECTION_BORDER : undefined, borderLeft: i === 0 ? `1px solid ${GROUP_RULE}` : "none", background: edited ? EDIT_BG : g.tint ?? (gIdx % 2 === 1 ? BAND : undefined), boxShadow: edited ? `inset 0 0 0 1px ${EDIT_BORDER}55` : undefined, whiteSpace: "nowrap" }}>
+            style={{ padding: isPhone ? (r.kind === "series" ? "4px 6px" : "7px 6px") : r.kind === "series" ? "3px 7px" : "5px 7px", textAlign: col.align ?? "right", fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", fontSize: isPhone ? (r.kind === "series" ? 11 : 12) : r.kind === "series" ? 10 : 10.5, color: out.color ?? TEXT1, fontWeight: edited ? 700 : out.weight ?? 400, borderBottom: `1px solid ${BORDER}`, borderTop: topBorder ? SECTION_BORDER : undefined, borderLeft: i === 0 ? GROUP_BORDER : "none", background: edited ? EDIT_BG : g.tint ?? (gIdx % 2 === 1 ? BAND : undefined), boxShadow: edited ? `inset 0 0 0 1px ${EDIT_BORDER}55` : undefined, whiteSpace: "nowrap" }}>
             {out.text}
           </td>
         );
@@ -1305,7 +1339,7 @@ export default function StockSelectionV1() {
                   <th key={g.id} colSpan={colsOf(g).length}
                     onClick={() => g.collapsible && toggleGroup(g.id)}
                     title={[g.hint, g.collapsible ? (open ? "Clic para contraer" : "Clic para desplegar") : null].filter(Boolean).join(" · ") || undefined}
-                    style={{ position: "sticky", top: stickTop(0), zIndex: Z.head, padding: "5px 7px", textAlign: "center", fontSize: 9, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: NAVY_TEXT, borderLeft: "1px solid rgba(255,255,255,0.14)", whiteSpace: "nowrap", background: g.headBg ?? (gIdx % 2 === 1 ? NAVY_BAND : NAVY), cursor: g.collapsible ? "pointer" : "default", userSelect: "none" }}>
+                    style={{ position: "sticky", top: stickTop(0), zIndex: Z.head, padding: "5px 7px", textAlign: "center", fontSize: 9, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: NAVY_TEXT, borderLeft: GROUP_BORDER_HEAD, whiteSpace: "nowrap", background: g.headBg ?? (gIdx % 2 === 1 ? NAVY_BAND : NAVY), cursor: g.collapsible ? "pointer" : "default", userSelect: "none" }}>
                     {g.collapsible && <span style={{ fontSize: 8, marginRight: 3, opacity: 0.7 }}>{open ? "▾" : "▸"}</span>}
                     {g.title}
                   </th>
@@ -1319,7 +1353,7 @@ export default function StockSelectionV1() {
                   const active = sortKey === col.id;
                   return (
                     <th key={col.id} onClick={() => col.sortVal && sortBy(col.id)}
-                      style={{ position: "sticky", top: isPhone ? 0 : stickTop(headRowH), zIndex: Z.head, padding: isPhone ? "8px 6px" : "5px 7px", textAlign: col.align ?? "right", fontSize: 9.5, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: active ? "#fff" : HEAD2_TEXT, borderBottom: `2px solid ${g.headBg ?? NAVY}`, borderLeft: i === 0 ? `1px solid ${GROUP_RULE}` : "none", whiteSpace: "nowrap", cursor: col.sortVal ? "pointer" : "default", userSelect: "none", background: active ? NAVY_BAND : solidTint(g.tint) ?? (gIdx % 2 === 1 ? HEAD2_BAND_SOLID : HEAD2_BG) }}>
+                      style={{ position: "sticky", top: isPhone ? 0 : stickTop(headRowH), zIndex: Z.head, padding: isPhone ? "8px 6px" : "5px 7px", textAlign: col.align ?? "right", fontSize: 9.5, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: active ? "#fff" : HEAD2_TEXT, borderBottom: `2px solid ${g.headBg ?? NAVY}`, borderLeft: i === 0 ? GROUP_BORDER : "none", whiteSpace: "nowrap", cursor: col.sortVal ? "pointer" : "default", userSelect: "none", background: active ? NAVY_BAND : solidTint(g.tint) ?? (gIdx % 2 === 1 ? HEAD2_BAND_SOLID : HEAD2_BG) }}>
                       {col.label}{col.sortVal && <span style={{ fontSize: 8, opacity: active ? 1 : 0.45, marginLeft: 3 }}>{active ? (sortDir === "asc" ? "▲" : "▼") : "↕"}</span>}
                     </th>
                   );
@@ -1421,7 +1455,7 @@ export default function StockSelectionV1() {
             ic(g).map((col, i) => {
               const out = col.render(r);
               return (
-                <td key={col.id} title={g.id === "ret" ? retTitle : undefined} style={{ padding: "5px 7px", textAlign: col.align ?? "right", fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", fontSize: 10.5, color: out.color ?? TEXT1, fontWeight: out.weight ?? 400, borderBottom: `1px solid ${IDX_HEAD}18`, borderLeft: i === 0 ? `1px solid ${IDX_HEAD}18` : "none", background: gi % 2 === 1 ? band : undefined, whiteSpace: "nowrap" }}>
+                <td key={col.id} title={g.id === "ret" ? retTitle : undefined} style={{ padding: "5px 7px", textAlign: col.align ?? "right", fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", fontSize: 10.5, color: out.color ?? TEXT1, fontWeight: out.weight ?? 400, borderBottom: `1px solid ${IDX_HEAD}18`, borderLeft: i === 0 ? `2px solid ${IDX_HEAD}8C` : "none", background: gi % 2 === 1 ? band : undefined, whiteSpace: "nowrap" }}>
                   {out.text}
                 </td>
               );
@@ -1453,7 +1487,7 @@ export default function StockSelectionV1() {
                         <th key={g.id} colSpan={ic(g).length}
                           onClick={toggles ? () => toggleGroup(g.id) : undefined}
                           title={toggles ? (open ? "Clic para contraer (también en la tabla de empresas)" : "Clic para desplegar (también en la tabla de empresas)") : undefined}
-                          style={{ position: "sticky", top: 0, zIndex: Z.head, padding: "5px 7px", textAlign: "center", fontSize: 9, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: IDX_HEAD_TEXT, background: gi % 2 === 1 ? IDX_HEAD_BAND : IDX_HEAD, borderLeft: "1px solid rgba(255,255,255,0.12)", whiteSpace: "nowrap", cursor: toggles ? "pointer" : "default", userSelect: "none" }}>
+                          style={{ position: "sticky", top: 0, zIndex: Z.head, padding: "5px 7px", textAlign: "center", fontSize: 9, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: IDX_HEAD_TEXT, background: gi % 2 === 1 ? IDX_HEAD_BAND : IDX_HEAD, borderLeft: GROUP_BORDER_HEAD, whiteSpace: "nowrap", cursor: toggles ? "pointer" : "default", userSelect: "none" }}>
                           {toggles && <span style={{ fontSize: 8, marginRight: 3, opacity: 0.7 }}>{open ? "▾" : "▸"}</span>}
                           {IDX_GROUP_TITLE[g.id] ?? g.title}
                         </th>
@@ -1463,7 +1497,7 @@ export default function StockSelectionV1() {
                   <tr>
                     {idxGroupDefs.map((g, gi) =>
                       ic(g).map((col, i) => (
-                        <th key={col.id} style={{ position: "sticky", top: fitPx(idxHeadTop), zIndex: Z.head, padding: "4px 7px", textAlign: col.align ?? "right", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: IDX_HEAD, background: gi % 2 === 1 ? IDX_ZEBRA_SOLID : IDX_TINT_SOLID, borderBottom: `2px solid ${IDX_HEAD}`, borderLeft: i === 0 ? `1px solid ${IDX_HEAD}22` : "none", whiteSpace: "nowrap" }}>
+                        <th key={col.id} style={{ position: "sticky", top: fitPx(idxHeadTop), zIndex: Z.head, padding: "4px 7px", textAlign: col.align ?? "right", fontSize: 9, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: IDX_HEAD, background: gi % 2 === 1 ? IDX_ZEBRA_SOLID : IDX_TINT_SOLID, borderBottom: `2px solid ${IDX_HEAD}`, borderLeft: i === 0 ? `2px solid ${IDX_HEAD}8C` : "none", whiteSpace: "nowrap" }}>
                           {col.label}
                         </th>
                       )),
@@ -1878,12 +1912,17 @@ function SsV1OverrideEditor({ company, fy, q, onClose, onSaved }: { company: SsV
               <div style={{ flex: 1, fontSize: 12, color: TEXT1 }}>Moneda proyectada</div>
               <div style={{ fontSize: 12, fontFamily: FONT_SECONDARY, color: TEXT1 }}>{company.projCurrency ?? "—"}</div>
             </div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "2px 0" }}>
-              <div style={{ flex: 1, fontSize: 12, color: TEXT1 }}>Payout (div.)</div>
-              <div style={{ fontSize: 12, fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", color: TEXT1 }}>
-                {company.payout == null ? "—" : `${(Math.abs(company.payout) <= 1 ? company.payout * 100 : company.payout).toFixed(0)}%`}
-              </div>
-            </div>
+            {SS_DIV_YEARS.map((y) => {
+              const p = company.divs?.find((d) => d.year === y)?.payout ?? null;
+              return (
+                <div key={y} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "2px 0" }}>
+                  <div style={{ flex: 1, fontSize: 12, color: TEXT1 }}>Payout {y}E</div>
+                  <div style={{ fontSize: 12, fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", color: TEXT1 }}>
+                    {p == null ? "—" : `${(p * 100).toFixed(0)}%`}
+                  </div>
+                </div>
+              );
+            })}
             <div style={{ fontSize: 10.5, color: TEXT3, marginTop: 8, lineHeight: 1.5 }}>
               {company.projSource === "model"
                 ? <>Salen del último modelo del analista ({company.modelTicker} · {fmtDate(company.modelDate)}) y no se editan desde acá: para cambiarlos hay que subir el modelo de nuevo.</>
