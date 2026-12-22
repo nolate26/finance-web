@@ -6,7 +6,7 @@ import { OVERRIDE_FIELD_KEYS } from "@/lib/ssOverrideFields";
 // necesita mostrar qué filas está reescribiendo (y Next no deja exportarlo desde acá).
 import { fixYahooTicker } from "@/lib/yahooTickerFixes";
 import { normBBG } from "@/lib/bbg";
-import { norm, cleanBBG, candidateRows, SERIES_NAMES } from "@/lib/ssHomologacion";
+import { norm, cleanBBG, candidateRows, SERIES_NAMES, EXTRA_TICKERS } from "@/lib/ssHomologacion";
 import {
   qKey, hasPeriod, loadFichaFunds, loadModelPicks, modelScale, recLabel,
   type Fund, type ModelPick,
@@ -531,10 +531,13 @@ export async function GET(request: NextRequest) {
 
     // Tickers con los que una compañía puede aparecer en la ficha o en el modelo: el de la
     // compañía y, en las de doble serie, el de cada serie (la ficha de Andina viene por ANDINAB,
-    // la de Aguas podría venir por AGUAS/A).
+    // la de Aguas podría venir por AGUAS/A) y, al final, los de EXTRA_TICKERS (SQM → SQM US).
     const tickerCandidates = (companyName: string, resolved: ResolvedName): string[] => {
       const sn = SERIES_NAMES[norm(companyName)];
-      const raw = [resolved.tickerBBG, sn ? empByName(sn.A)?.tickerBloomberg : null, sn ? empByName(sn.B)?.tickerBloomberg : null];
+      const raw = [
+        resolved.tickerBBG, sn ? empByName(sn.A)?.tickerBloomberg : null, sn ? empByName(sn.B)?.tickerBloomberg : null,
+        ...(EXTRA_TICKERS[norm(companyName)] ?? []),
+      ];
       return [...new Set(raw.map((t) => normBBG(t)).filter((t): t is string => !!t))];
     };
     // Una ficha cargada NO suma la compañía a la vista: el universo es sólo el orden (+ sembradas).

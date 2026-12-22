@@ -45,6 +45,14 @@ export const SERIES_NAMES: Record<string, { A: string; B: string }> = {
   soquimich: { A: "sqm-a",      B: "sqm-b" },
 };
 
+// Tickers adicionales con los que una compañía puede venir en la ficha o en el modelo del
+// analista, además del de la compañía y los de sus series (formato normBBG, sin "Equity").
+// Van DESPUÉS de los chilenos: si algún día se sube una ficha por el ticker local, gana ésa.
+//   · Soquimich: la ficha y los modelos se suben por el ADR, SQM US (no por SQM/A o SQM/B CI).
+export const EXTRA_TICKERS: Record<string, string[]> = {
+  soquimich: ["SQM US"],
+};
+
 // ── Ticker Bloomberg → unidad agregable de Stock Selection ────────────────────
 // Lo usa el preview de carga de carteras para decir, ANTES de escribir nada, qué
 // tickers del Excel no cruzan. Vive acá porque tiene que resolver igual que la vista:

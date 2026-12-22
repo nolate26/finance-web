@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin, getSessionUser } from "@/lib/auth";
 import { logAdminChanges, ENTITY } from "@/lib/adminLog";
 import { normBBG } from "@/lib/bbg";
-import { norm, cleanBBG, candidateRows, NAME_OVERRIDES, SERIES_NAMES } from "@/lib/ssHomologacion";
+import { norm, cleanBBG, candidateRows, NAME_OVERRIDES, SERIES_NAMES, EXTRA_TICKERS } from "@/lib/ssHomologacion";
 import { loadSsUniverse, addToSsOrden, SECCION_NUEVAS } from "@/lib/ssUniverse";
 import { regionOfCountry } from "@/lib/region";
 
@@ -152,8 +152,8 @@ export async function GET() {
       const mainBbg = cleanBBG(emp?.tickerBloomberg);
       series.push({ label: dual ? "consolidada" : "TOTAL", bbg: mainBbg, ...retInfo(mainBbg) });
 
-      // Tickers con los que la vista busca ficha y modelo (compañía + cada serie), en su orden.
-      const cands = [...new Set([emp?.tickerBloomberg, rowA?.tickerBloomberg, rowB?.tickerBloomberg]
+      // Tickers con los que la vista busca ficha y modelo (compañía + cada serie + EXTRA_TICKERS), en su orden.
+      const cands = [...new Set([emp?.tickerBloomberg, rowA?.tickerBloomberg, rowB?.tickerBloomberg, ...(EXTRA_TICKERS[key] ?? [])]
         .map((t) => normBBG(t)).filter((t): t is string => !!t))];
       for (const t of cands) claimed.add(t);
       const fichaT = cands.find((t) => fichaMap.has(t)) ?? null;

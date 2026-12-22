@@ -4,7 +4,7 @@ import { requireAdmin, getSessionUser } from "@/lib/auth";
 import { normBBG } from "@/lib/bbg";
 import { logAdminChanges } from "@/lib/adminLog";
 import {
-  norm, cleanBBG, candidateRows, SERIES_NAMES,
+  norm, cleanBBG, candidateRows, SERIES_NAMES, EXTRA_TICKERS,
   buildTickerUnits, type TickerUnitInput,
 } from "@/lib/ssHomologacion";
 import { loadSsUniverse } from "@/lib/ssUniverse";
@@ -139,7 +139,7 @@ async function loadTickerUnits() {
   const inputs: TickerUnitInput[] = universe.map(({ company, key: k }) => {
     const sn = SERIES_NAMES[k];
     const tickerBBG = resolveBBG(company);
-    const cands = [tickerBBG, sn ? empByName(sn.A)?.tickerBloomberg : null, sn ? empByName(sn.B)?.tickerBloomberg : null]
+    const cands = [tickerBBG, sn ? empByName(sn.A)?.tickerBloomberg : null, sn ? empByName(sn.B)?.tickerBloomberg : null, ...(EXTRA_TICKERS[k] ?? [])]
       .map((t) => normBBG(t)).filter((t): t is string => !!t);
     const ficha = cands.map((t) => fichaFunds.get(t)).find(Boolean);
     const sharesA = lastOf(ficha?.sharesSeries.get("A"));

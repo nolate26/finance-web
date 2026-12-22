@@ -68,8 +68,8 @@ export default function RootLayout({
         <AuthProvider>
           <Navbar />
           {/* --nav-h = el alto del navbar fijo (64px + barra de estado en
-              pantalla completa, ver globals.css). StockSelectionV1 pega su
-              encabezado sticky contra la misma variable. */}
+              pantalla completa, ver globals.css). StockSelectionV1 la usa para
+              darle a su tabla el alto de la pantalla bajo el navbar. */}
           <main style={{ paddingTop: "var(--nav-h)" }}>{children}</main>
           {/* Va en el layout raíz a propósito: así NO se vuelve a montar en cada
               navegación del router, sólo en una carga completa de página. */}

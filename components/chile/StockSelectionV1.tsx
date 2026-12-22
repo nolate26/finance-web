@@ -98,13 +98,6 @@ const solidTint = (c: string | undefined): string | undefined => (c ? SOLID_TINT
 const Z = { corner: 40, head: 30, leftCol: 20, body: 1 } as const;
 // Grupos colapsables que parten abiertos: los múltiplos clave.
 const DEFAULT_OPEN_GROUPS = ["fvEbitda", "pu"];
-// Alto base de la barra de navegación. El real es --nav-h (64px + barra de estado del
-// iPhone/iPad a pantalla completa, ver globals.css): es el `top` al que se pega el
-// encabezado de la tabla principal cuando scrollea la página. Ver navPx.
-const NAV_H = 64;
-/** `top` sticky contra el navbar: --nav-h (64px + barra de estado en pantalla
- *  completa) más `extra`, compensado por el zoom igual que fitPx. */
-const navPx = (extra: number) => `calc((var(--nav-h, ${NAV_H}px) + ${extra}px) / var(--fit-zoom, 1))`;
 
 /**
  * Offset sticky compensado por el shrink-to-fit de táctil horizontal.
@@ -812,22 +805,9 @@ export default function StockSelectionV1() {
     ro.observe(el);
     setHeadRowH(el.getBoundingClientRect().height);
     return () => ro.disconnect();
-  }, []);
-  // La tabla principal ya no tiene scroll propio: se extiende hacia abajo y scrollea la
-  // página. El encabezado y la columna Empresa se pegan al VIEWPORT. Para `left` hay que
-  // medir dónde arranca la tabla (el contenedor de la página está centrado con mx-auto y
-  // ese borde cambia con el ancho de la ventana): si se pegara a left:0 la columna saltaría
-  // hasta el margen de la página al scrollear en horizontal.
+  }, [loading]); // la fila recién existe cuando terminó de cargar
+  // Contenedor con scroll propio de la tabla principal (ver stickTop).
   const tableWrapRef = useRef<HTMLDivElement | null>(null);
-  const [stickyLeftPx, setStickyLeftPx] = useState(0);
-  useLayoutEffect(() => {
-    const el = tableWrapRef.current;
-    if (!el) return;
-    const measure = () => setStickyLeftPx(Math.max(0, Math.round(el.getBoundingClientRect().left + window.scrollX)));
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [loading]); // el contenedor recién existe cuando terminó de cargar
 
   // Igual que headRowH, pero para la tabla de índices (su encabezado tiene otro alto).
   const idxHeadRef = useRef<HTMLTableRowElement | null>(null);
@@ -1135,11 +1115,12 @@ export default function StockSelectionV1() {
   // Lo que pinta la tabla principal: todos los grupos en escritorio, uno solo en teléfono.
   const shownGroups = isPhone ? phoneGroups(groupDefs, phoneView, priced) : groupDefs;
   const colsOf = (g: Group) => (isPhone ? g.cols : visibleCols(g, expandedGroups));
-  // En teléfono la tabla tiene scroll propio (ver el contenedor): el encabezado se pega
-  // al borde de ESE contenedor, no debajo del navbar, y la columna Empresa a su izquierda.
-  // En teléfono la tabla scrollea en su propio contenedor (top 0); fuera, contra el navbar.
-  const stickTop = (extra: number) => (isPhone ? fitPx(extra) : navPx(extra));
-  const leftPx  = isPhone ? 0 : stickyLeftPx;
+  // La tabla tiene scroll propio (alto de la pantalla menos el navbar), en escritorio y en
+  // teléfono: el encabezado se pega al borde superior de ESE contenedor y la columna Empresa
+  // a su izquierda. Antes scrolleaba la página con el encabezado pegado bajo el navbar, y al
+  // bajar el encabezado se perdía.
+  const stickTop = (extra: number) => fitPx(extra);
+  const leftPx  = 0;
 
   const renderCells = (r: DisplayRow, topBorder = false) => {
     // Sólo la celda directa del campo editado, y en las series sólo la de su clase.
@@ -1328,7 +1309,7 @@ export default function StockSelectionV1() {
           para entrar en el ancho de la página en vez de quedar cortada. Los `top`/`left`
           sticky ya compensan el zoom con --fit-zoom. */}
       <div ref={tableWrapRef} className={isPhone ? "no-fit" : "fit-width fit-desktop"}
-        style={{ overflow: isPhone ? "auto" : "visible", maxHeight: isPhone ? "calc(100dvh - 120px)" : undefined, overscrollBehavior: isPhone ? "contain" : undefined, border: "1px solid rgba(13,13,56,0.18)", borderRadius: 8, background: "#fff" }}>
+        style={{ overflow: "auto", maxHeight: isPhone ? "calc(100dvh - 120px)" : "calc(100dvh - var(--nav-h, 64px) - 24px)", overscrollBehavior: "contain", border: "1px solid rgba(13,13,56,0.18)", borderRadius: 8, background: "#fff" }}>
         <table style={{ borderCollapse: "separate", borderSpacing: 0, fontSize: 11, width: "100%" }}>
           <thead>
             <tr ref={headRowRef} style={isPhone ? { display: "none" } : undefined}>
