@@ -75,8 +75,8 @@ export interface SsV1Company {
   fundSource:  "ficha" | "none";
   fichaTicker: string | null;  // ticker de la ficha usada (normalizado), si hay
   /**
-   * ¿La ficha trae el bloque "Stock Selection" (lib/fichaSs)? true / false; null = no aplica
-   * (sin ficha del período, o ficha de banco). Con false los montos de abajo salen de los
+   * ¿La ficha (empresa o banco) trae el bloque "Stock Selection" (lib/fichaSs)? true / false;
+   * null = no aplica (sin ficha del período). Con false los montos de abajo salen de los
    * estados (los sigue usando Resumen de Resultados), pero la vista del SS los deja VACÍOS y en
    * rojo: así se ve qué analista no armó el bloque todavía.
    */
@@ -654,7 +654,7 @@ export async function GET(request: NextRequest) {
         company: companyName, tickerBBG: resolved.tickerBBG, industria: resolved.industria, gics: resolved.gics, dual,
         seeded: sembradas.has(k) || undefined,
         fundSource, fichaTicker, projSource, modelTicker,
-        ssBlock: fundSource === "ficha" && !ficha!.bank ? !!ficha!.ssBlock : null,
+        ssBlock: fundSource === "ficha" ? !!ficha!.ssBlock : null,
         modelDate: model ? model.updateDate.toISOString().slice(0, 10) : null,
         modelScale: scale,
         ssCurrency: f.currency, projCurrency: model?.currency ?? null,

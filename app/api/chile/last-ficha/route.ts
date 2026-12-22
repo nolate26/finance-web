@@ -4,7 +4,7 @@ import { normalizeTicker } from "@/lib/issuer";
 import { normBBG } from "@/lib/bbg";
 import { parseRegion, loadMaestraByTicker } from "@/lib/region";
 import { isBlankKpi, kpiFmt, kpiIndent, kpiLabel } from "@/lib/fichaKpi";
-import { SS_SECTION, SS_LINES, SS_STOCK_LINES } from "@/lib/fichaSs";
+import { SS_SECTION, ssLinesOf, SS_STOCK_LINES } from "@/lib/fichaSs";
 
 export const dynamic = "force-dynamic";
 
@@ -465,11 +465,11 @@ export async function GET(request: NextRequest) {
     // Primero el bloque "Stock Selection" (lib/fichaSs), sólo si la ficha lo trae: es lo que
     // usa el SS, en el orden fijo de SS_LINES.
     if (st.some((r) => r.section === SS_SECTION)) {
-      const rows = SS_LINES.map((l) => {
+      const rows = ssLinesOf(kind).map((l) => {
         used.add(`${SS_SECTION}|${l.line}`);
         return makeRow(
           { source: "statement", section: SS_SECTION, line: l.line, kind: "value", fmt: "num", computed: false,
-            bold: l.metric === "ebitda" || l.metric === "utilidad" || l.metric === "debt" },
+            bold: l.metric === "ebitda" || l.metric === "utilidad" || l.metric === "debt" || (kind === "bank" && l.metric === "equity") },
           (c) => ctx.raw(SS_SECTION, l.line, c),
         );
       });

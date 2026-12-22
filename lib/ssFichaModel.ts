@@ -12,7 +12,7 @@
 // modelo, y evita la homologación por nombre de las tablas viejas.
 import { prisma } from "@/lib/prisma";
 import { normBBG } from "@/lib/bbg";
-import { SS_SECTION, SS_LINES } from "@/lib/fichaSs";
+import { SS_SECTION, SS_LINES, SS_BANK_LINES } from "@/lib/fichaSs";
 
 export const qKey = (fy: number, q: number) => fy * 10 + q;
 
@@ -26,7 +26,7 @@ export interface Fund {
   // último trimestre que acumulan (el de n-1 con year − 1) → valor. Las usa el a/a acumulado.
   ytd?: Map<string, Map<number, number>>;
   ssBlock?: boolean;  // true = fundamentales del bloque "Stock Selection" de la ficha (lib/fichaSs)
-  bank?: boolean;     // ficha de banco (no lleva bloque Stock Selection)
+  bank?: boolean;     // ficha de banco (bloque Stock Selection con SS_BANK_LINES)
 }
 
 const put = (mm: Map<string, Map<number, number>>, k: string, key: number, v: number) => {
@@ -70,6 +70,7 @@ export const BANK_FICHA_LINES: typeof FICHA_LINES = [
   { metric: "equity",            section: "Balance Sheet",    line: "Tangible Equity" },
   { metric: "minority_interest", section: "Balance Sheet",    line: "Minorities" },
 ];
+const SS_BANK_FICHA_LINES: typeof FICHA_LINES = SS_BANK_LINES.map((l) => ({ metric: l.metric, section: SS_SECTION, line: l.line }));
 
 type FichaRow = { ticker: string; currency: string; periodType: string; year: number; quarter: number; section: string; line: string; value: unknown };
 
@@ -83,16 +84,22 @@ export async function loadFichaFunds(): Promise<Map<string, Fund>> {
   // columnas Acumulado ("Y"), base del EBITDA / Utilidad a/a.
   const sel = { ticker: true, currency: true, periodType: true, year: true, quarter: true, section: true, line: true, value: true } as const;
   const whereOf = (lines: typeof FICHA_LINES) => ({ periodType: { in: ["A", "Q", "Y"] }, OR: lines.map(({ section, line }) => ({ section, line })) });
-  const [co, ss, bk] = await Promise.all([
+  const [co, coSs, bk, bkSs] = await Promise.all([
     prisma.fichaStatement.findMany({ where: whereOf(FICHA_LINES), select: sel }),
     prisma.fichaStatement.findMany({ where: whereOf(SS_FICHA_LINES), select: sel }),
     prisma.bankFichaStatement.findMany({ where: whereOf(BANK_FICHA_LINES), select: sel }),
+    prisma.bankFichaStatement.findMany({ where: whereOf(SS_BANK_FICHA_LINES), select: sel }),
   ]);
-  const banks = buildFunds(bk, BANK_FICHA_LINES);
-  const out = buildFunds(co, FICHA_LINES);
-  // Ficha con bloque "Stock Selection": todo menos las acciones sale del bloque (si el bloque no
-  // trae una línea, esa métrica queda vacía: no se mezcla con la de los estados).
-  for (const [k, f] of buildFunds(ss, SS_FICHA_LINES)) {
+  const out = withSsBlock(buildFunds(co, FICHA_LINES), buildFunds(coSs, SS_FICHA_LINES));
+  const banks = withSsBlock(buildFunds(bk, BANK_FICHA_LINES), buildFunds(bkSs, SS_BANK_FICHA_LINES));
+  for (const [k, f] of banks) out.set(k, { ...f, bank: true });
+  return out;
+}
+
+// Ficha con bloque "Stock Selection": todo menos las acciones sale del bloque (si el bloque no
+// trae una línea, esa métrica queda vacía: no se mezcla con la de los estados).
+function withSsBlock(out: Map<string, Fund>, ss: Map<string, Fund>): Map<string, Fund> {
+  for (const [k, f] of ss) {
     const base = out.get(k);
     const keepShares = <T,>(m: Map<string, T> | undefined) =>
       m?.has("shares") ? new Map([["shares", m.get("shares")!]]) : new Map<string, T>();
@@ -102,7 +109,6 @@ export async function loadFichaFunds(): Promise<Map<string, Fund>> {
     for (const [m, v] of f.ytd!) ytd.set(m, v);
     out.set(k, { currency: base?.currency ?? f.currency, metrics, annual, ytd, sharesSeries: base?.sharesSeries ?? new Map(), ssBlock: true });
   }
-  for (const [k, f] of banks) out.set(k, { ...f, bank: true });
   return out;
 }
 
