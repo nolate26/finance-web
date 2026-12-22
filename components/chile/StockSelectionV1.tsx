@@ -78,6 +78,7 @@ const EDIT_ROW_SOLID   = "#FFF0E6";  // = rgba(255,107,6,0.10) sobre blanco
 // PATRIA en la columna Empresa + chip "sin ficha". Distinto a propósito del naranja de
 // "editado a mano". Opaco porque la columna es sticky.
 const NOFICHA_BG       = "#FFEFF3";  // = rgba(255,153,175,0.16) sobre blanco
+const SIN_BLOQUE_BG    = "#FDD5DA";  // = PATRIA.pink al ~22% sobre blanco: ficha sin bloque Stock Selection
 const IDX_TINT_SOLID   = "#F2FDFD";  // = IDX_TINT sobre blanco
 const IDX_ZEBRA_SOLID  = "#E5FCFB";  // = IDX_ZEBRA sobre blanco
 // Fondos propios: van en la misma tabla que los índices, debajo, pero con tinte azul para
@@ -248,6 +249,7 @@ export interface DisplayRow {
   // Fuente de los datos de la compañía (ver SsV1Company): todo lo que no sea ficha / modelo
   // se marca en la columna Empresa. Opcionales: las filas agregadas (índices, fondos) no tienen.
   fundSource?: SsV1Company["fundSource"];
+  ssBlock?: SsV1Company["ssBlock"];   // false = ficha sin bloque Stock Selection → fundamentales vacíos
   projSource?: SsV1Company["projSource"];
   // Destinos de los links de la columna Empresa (formato normBBG: "ANDINAB CI").
   modelTicker?: string | null;
@@ -323,23 +325,27 @@ function pairs(
 function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
   const conv = makeConv(tc);
   const ss = c.ssCurrency, pj = c.projCurrency;
+  // Ficha SIN bloque "Stock Selection": los fundamentales de la ficha quedan vacíos (y la
+  // celda Empresa en rojo, ver SIN_BLOQUE) aunque el endpoint los traiga de los estados. Las
+  // acciones, el M.Cap y las proyecciones del modelo se mantienen.
+  const fs = (v: number | null | undefined) => (c.ssBlock === false ? null : conv(v ?? null, ss));
 
   const whole: Alloc = {
-    dn: conv(c.debtN, ss), debtN4Usd: conv(c.debtN4, ss),
-    equityNUsd: conv(c.equityN, ss), equityN4Usd: conv(c.equityN4, ss),
-    minorityNUsd: conv(c.minorityN, ss), minorityN4Usd: conv(c.minorityN4, ss),
-    ebitdaLtmUsd: conv(c.ebitdaLtm, ss), ebitda26Usd: conv(c.ebitda2026E, pj), ebitda27Usd: conv(c.ebitda2027E, pj),
-    utilLtmUsd: conv(c.utilidadLtm, ss), util26Usd: conv(c.utilidad2026E, pj), util27Usd: conv(c.utilidad2027E, pj),
-    revLtmUsd: conv(c.revenueLtm, ss), ebitLtmUsd: conv(c.ebitLtm, ss),
-    ebitdaN: conv(c.ebitdaN, ss), ebitdaN4: conv(c.ebitdaN4, ss),
-    utilidadN: conv(c.utilidadN, ss), utilidadN4: conv(c.utilidadN4, ss),
+    dn: fs(c.debtN), debtN4Usd: fs(c.debtN4),
+    equityNUsd: fs(c.equityN), equityN4Usd: fs(c.equityN4),
+    minorityNUsd: fs(c.minorityN), minorityN4Usd: fs(c.minorityN4),
+    ebitdaLtmUsd: fs(c.ebitdaLtm), ebitda26Usd: conv(c.ebitda2026E, pj), ebitda27Usd: conv(c.ebitda2027E, pj),
+    utilLtmUsd: fs(c.utilidadLtm), util26Usd: conv(c.utilidad2026E, pj), util27Usd: conv(c.utilidad2027E, pj),
+    revLtmUsd: fs(c.revenueLtm), ebitLtmUsd: fs(c.ebitLtm),
+    ebitdaN: fs(c.ebitdaN), ebitdaN4: fs(c.ebitdaN4),
+    utilidadN: fs(c.utilidadN), utilidadN4: fs(c.utilidadN4),
     divUsd: Object.fromEntries(SS_DIV_YEARS.map((y) => [y, conv(c.divs?.find((d) => d.year === y)?.amount ?? null, pj)])),
     ...pairs(
       // LTM estricto (los 4 trimestres presentes) de n y de n-4. El LTM "laxo" que se
       // muestra como monto no sirve de base: compararía 9 meses contra 12.
-      [conv(c.ebitdaLtm4, ss),      conv(c.ebitdaLtmPrev, ss)],
+      [fs(c.ebitdaLtm4),            fs(c.ebitdaLtmPrev)],
       // 2026E (moneda de proyecciones) contra el año calendario 2025 reportado.
-      [conv(c.ebitda2026E, pj),     conv(c.ebitdaFyPrev, ss)],
+      [conv(c.ebitda2026E, pj),     fs(c.ebitdaFyPrev)],
       [conv(c.ebitda2027E, pj),     conv(c.ebitda2026E, pj)],
     ),
   };
@@ -371,7 +377,7 @@ function computeGroup(c: SsV1Company, tc: number): CompanyGroup {
   const base = normName(c.company);
 
   const ovr = c.overrides;
-  const src = { fundSource: c.fundSource, projSource: c.projSource, modelTicker: c.modelTicker, fichaTicker: c.fichaTicker };
+  const src = { fundSource: c.fundSource, ssBlock: c.ssBlock, projSource: c.projSource, modelTicker: c.modelTicker, fichaTicker: c.fichaTicker };
   if (!c.dual) {
     const s = c.series[0];
     const v = withPriceFields(computeV(seriesMcaps[0], whole), s);
@@ -1352,12 +1358,14 @@ export default function StockSelectionV1() {
                 const bg = isSeries ? "#F5F7FD" : gi % 2 === 0 ? "#fff" : ZEBRA;
                 // Sin ficha para n: la celda Empresa (y la de sus series) va en rosa.
                 const noFicha = r.fundSource != null && r.fundSource !== "ficha";
+                // Ficha sin bloque "Stock Selection": fundamentales vacíos y la celda en rojo.
+                const sinBloque = !noFicha && r.ssBlock === false;
                 const srcTitle = !isSeries ? sourceTitle(r, data.periodN) : undefined;
                 return (
                   <tr key={`${r.company}-${r.label || "cons"}`} style={{ background: bg }}>
                     <td onClick={editMode && !isSeries ? () => { const c = companyByName.get(normName(r.company)); if (c) setEditCompany(c); } : undefined}
                       title={editMode && !isSeries ? "Editar valores de esta compañía" : srcTitle}
-                      style={{ ...stickyTd, left: fitPx(leftPx), borderTop: topBorder ? SECTION_BORDER : undefined, background: editMode && !isSeries ? EDIT_ROW_SOLID : noFicha ? NOFICHA_BG : bg, paddingLeft: isSeries ? 18 : 8, cursor: editMode && !isSeries ? "pointer" : undefined, ...(isPhone ? { maxWidth: 132, overflow: "hidden" } : null) }}>
+                      style={{ ...stickyTd, left: fitPx(leftPx), borderTop: topBorder ? SECTION_BORDER : undefined, background: editMode && !isSeries ? EDIT_ROW_SOLID : sinBloque ? SIN_BLOQUE_BG : noFicha ? NOFICHA_BG : bg, paddingLeft: isSeries ? 18 : 8, cursor: editMode && !isSeries ? "pointer" : undefined, ...(isPhone ? { maxWidth: 132, overflow: "hidden" } : null) }}>
                       {isSeries ? (
                         <>
                           <div style={{ fontSize: 10, fontWeight: 600, color: TEXT2, whiteSpace: "nowrap" }}>
@@ -1397,6 +1405,7 @@ export default function StockSelectionV1() {
                             )}
                             {r.kind === "consolidated" && <span style={consBadge}>consol.</span>}
                             {noFicha && !isPhone && <span style={noFichaBadge}>sin ficha</span>}
+                            {sinBloque && !isPhone && <span style={sinBloqueBadge}>sin bloque SS</span>}
                             {r.projSource != null && r.projSource !== "model" && !isPhone && <span style={noModelBadge}>sin modelo</span>}
                             {r.overrides?.length && !isPhone ? (
                               <span style={editedBadge} title="Celdas con valor editado a mano: overrides de esta vista y/o ediciones hechas en Proyecciones">
@@ -1955,13 +1964,17 @@ const miniLinkBtn: React.CSSProperties = {
   color: PATRIA.kingBlue, background: "rgba(32,68,220,0.08)", border: "1px solid rgba(32,68,220,0.22)", flexShrink: 0,
 };
 const noFichaBadge: React.CSSProperties ={ marginLeft: 6, fontSize: 8.5, fontWeight: 700, color: PATRIA.pink, background: "rgba(248,72,94,0.12)", borderRadius: 3, padding: "1px 5px", letterSpacing: "0.02em" };
+const sinBloqueBadge: React.CSSProperties = { marginLeft: 6, fontSize: 8.5, fontWeight: 700, color: "#fff", background: PATRIA.pink, borderRadius: 3, padding: "1px 5px", letterSpacing: "0.02em" };
 const noModelBadge: React.CSSProperties = { marginLeft: 4, fontSize: 8.5, fontWeight: 700, color: TEXT2, background: "rgba(13,13,56,0.07)", borderRadius: 3, padding: "1px 5px", letterSpacing: "0.02em" };
 
 /** Tooltip de la columna Empresa: de dónde salen los datos de la fila. */
 function sourceTitle(r: DisplayRow, periodN: string | null): string | undefined {
   const p = periodN ?? "este trimestre";
   const fund = r.fundSource === "none"
-    ? `Sin ficha para ${p}: fundamentales vacíos${r.fichaTicker ? "." : "; sin acciones, sin M.Cap ni múltiplos."}` : null;
+    ? `Sin ficha para ${p}: fundamentales vacíos${r.fichaTicker ? "." : "; sin acciones, sin M.Cap ni múltiplos."}`
+    : r.ssBlock === false
+    ? `La ficha no trae el bloque "Stock Selection" (filas 10-17 de Send Ficha): fundamentales vacíos hasta que el analista la vuelva a subir con el bloque.`
+    : null;
   const proj = r.projSource === "none"
     ? "Sin modelo del analista: proyecciones, payout y Rec/TP vacíos." : null;
   return fund || proj ? [fund, proj].filter(Boolean).join("\n") : undefined;

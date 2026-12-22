@@ -4,6 +4,7 @@ import { normalizeTicker } from "@/lib/issuer";
 import { normBBG } from "@/lib/bbg";
 import { parseRegion, loadMaestraByTicker } from "@/lib/region";
 import { isBlankKpi, kpiFmt, kpiIndent, kpiLabel } from "@/lib/fichaKpi";
+import { SS_SECTION, SS_LINES, SS_STOCK_LINES } from "@/lib/fichaSs";
 
 export const dynamic = "force-dynamic";
 
@@ -410,7 +411,7 @@ export async function GET(request: NextRequest) {
     const ctx: Ctx = {
       raw: (sec, line, c) => {
         const v = get(sec, line, pk(c));
-        if (v != null || sec !== BS) return v;
+        if (v != null || (sec !== BS && !(sec === SS_SECTION && SS_STOCK_LINES.has(line)))) return v;
         // Balance sin valor propio en LTM / acumulado: el saldo del trimestre al que llegan.
         if (c.t === "L" && ltmI != null) return get(sec, line, `Q${ltmI}`);
         if (c.t === "Y" && ytdRow) return get(sec, line, `Q${qIdx(c.y, ytdRow.quarter)}`);
@@ -461,6 +462,19 @@ export async function GET(request: NextRequest) {
     // Estados: plantilla + "Otros datos" con lo subido que la plantilla no usa.
     const used = new Set<string>();
     const sections: LastFichaSection[] = [];
+    // Primero el bloque "Stock Selection" (lib/fichaSs), sólo si la ficha lo trae: es lo que
+    // usa el SS, en el orden fijo de SS_LINES.
+    if (st.some((r) => r.section === SS_SECTION)) {
+      const rows = SS_LINES.map((l) => {
+        used.add(`${SS_SECTION}|${l.line}`);
+        return makeRow(
+          { source: "statement", section: SS_SECTION, line: l.line, kind: "value", fmt: "num", computed: false,
+            bold: l.metric === "ebitda" || l.metric === "utilidad" || l.metric === "debt" },
+          (c) => ctx.raw(SS_SECTION, l.line, c),
+        );
+      });
+      sections.push({ source: "statement", section: SS_SECTION, title: "Stock Selection", rows });
+    }
     for (const sec of [IS, BS, CF]) {
       const rows = template[sec].map((t): LastFichaRow => {
         if (t.k === "blank") {
@@ -476,9 +490,9 @@ export async function GET(request: NextRequest) {
       sections.push({ source: "statement", section: sec, title: sec, rows });
     }
     // Comentario de PP&E: es la línea del balance aunque se muestre en el estado de resultados.
-    for (const r of sections[0].rows) if (r.line === "PP&E") r.section = BS;
+    for (const s of sections) if (s.section === IS) for (const r of s.rows) if (r.line === "PP&E") r.section = BS;
 
-    const SEC_ORDER = [IS, BS, CF];
+    const SEC_ORDER = [SS_SECTION, IS, BS, CF];
     const others = [...lineOrder.values()]
       .filter((l) => !used.has(`${l.section}|${l.line}`))
       .sort((a, b) => SEC_ORDER.indexOf(a.section) - SEC_ORDER.indexOf(b.section) || a.order - b.order)

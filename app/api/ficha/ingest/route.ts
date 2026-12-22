@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { normalizeTicker } from '@/lib/issuer';
 import { missingFromMaster, masterMissingMessage } from '@/lib/masterTickers';
 import { notify } from '@/lib/notify';
+import { SS_SECTION, SS_LINE_NAMES } from '@/lib/fichaSs';
 
 // Ingest de la hoja "Send Ficha" (macro SubirFicha). Mismo criterio que /api/ingest:
 // sin sesión (la macro no manda cookie; la ruta queda fuera del matcher del middleware).
@@ -21,7 +22,9 @@ import { notify } from '@/lib/notify';
 // y lo que dejó de venir NO se borra (los nombres son fijos). KPIs: reemplazo, la hoja manda
 // (ver kpiScope en POST). Todo en una transacción: o entra todo o nada.
 
-const SECTIONS = ['Income Statement', 'Balance Sheet', 'Cash Flow'] as const;
+// "Stock Selection" = bloque bajo el encabezado con la data que va al SS (lib/fichaSs): sólo
+// fichas de empresas y sólo con los nombres de SS_LINES (un nombre distinto no lo leería nadie).
+const SECTIONS = ['Stock Selection', 'Income Statement', 'Balance Sheet', 'Cash Flow'] as const;
 
 // ~1.500 filas por request → un INSERT … ON CONFLICT por lote, no un upsert por fila.
 // 500 filas × 11 parámetros queda muy lejos del límite de 65.535 de Postgres.
@@ -246,6 +249,18 @@ export async function POST(request: Request) {
     }
     if (kind === 'bank' && looksCompany && !looksBank) {
       return NextResponse.json({ error: 'La hoja parece una ficha de EMPRESA (EBITDA / Total Net Debt): subila con la macro SubirFicha.' }, { status: 400 });
+    }
+
+    const ssRows = parsed.data.statements.filter((r) => r.section === SS_SECTION);
+    if (ssRows.length && kind === 'bank') {
+      return NextResponse.json({ error: `La sección "${SS_SECTION}" es sólo para fichas de empresas (macro SubirFicha).` }, { status: 400 });
+    }
+    const badSs = [...new Set(ssRows.map((r) => r.line))].filter((l) => !SS_LINE_NAMES.includes(l));
+    if (badSs.length) {
+      return NextResponse.json({
+        error: `Líneas no reconocidas en la sección "${SS_SECTION}": ${badSs.map((l) => `"${l}"`).join(', ')}. ` +
+          `Deben llamarse exactamente: ${SS_LINE_NAMES.map((l) => `"${l}"`).join(', ')}.`,
+      }, { status: 400 });
     }
 
     const periodKey = (r: { ticker: string; periodType: string; year: number; quarter: number; section: string }) =>

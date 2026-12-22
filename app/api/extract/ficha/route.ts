@@ -73,7 +73,7 @@ export async function GET() {
         SELECT DISTINCT year FROM ficha_statements UNION SELECT DISTINCT year FROM ficha_kpis ORDER BY 1`,
     ]);
     const names = await namesByTicker(cos.map((c) => c.ticker));
-    const SECTION_ORDER = ["Income Statement", "Balance Sheet", "Cash Flow"];
+    const SECTION_ORDER = ["Stock Selection", "Income Statement", "Balance Sheet", "Cash Flow"];
     const secIdx = (s: string) => { const i = SECTION_ORDER.indexOf(s); return i < 0 ? 99 : i; };
     const lines: ExtractFichaLine[] = [
       ...stLines
@@ -132,7 +132,7 @@ export async function POST(request: Request) {
     for (const r of st) push(r, "statement", r.section, r.line, r.lineOrder);
     for (const r of kp) if (!isBlankKpi(r.kpi)) push(r, "kpi", r.section, r.kpi, r.kpiOrder);
 
-    const SECTION_ORDER = ["Income Statement", "Balance Sheet", "Cash Flow"];
+    const SECTION_ORDER = ["Stock Selection", "Income Statement", "Balance Sheet", "Cash Flow"];
     const secIdx = (s: string) => { const i = SECTION_ORDER.indexOf(s); return i < 0 ? 99 : i; };
     rows.sort((a, b) =>
       a.name.localeCompare(b.name) || (a.source === b.source ? 0 : a.source === "statement" ? -1 : 1)
