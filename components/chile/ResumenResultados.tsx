@@ -39,9 +39,9 @@ const SURFACE = "#F5F7FD";
 const POS = PATRIA.blue;
 const NEG = PATRIA.pink;
 const GAP_W = 14;
-// Bandas por sección (como la hoja: un bloque de industria celeste, el siguiente blanco).
-// Opacas porque la columna de compañías es sticky.
-const SEC_BAND = "#EEF2FD";
+// Franja con el nombre del sector sobre cada bloque de compañías. Fondos opacos porque la
+// columna de compañías es sticky.
+const SEC_BG = "#CFDBFF";
 const IDX_BG = "#E1E9FF";
 const FUND_BG = "#F4F6FC";
 const GROUP_BG = "#F8D3DA"; // grupos propios (Bancos): patria-pink al ~22% sobre blanco, como el rojizo de la hoja
@@ -235,7 +235,7 @@ function fmtCell(v: number | null | undefined, fmt: Fmt): { text: string; color:
 
 const fullBBG = (t: string) => (/\bEQUITY$/i.test(t.trim()) ? t.trim() : `${t.trim()} EQUITY`);
 
-interface CoRow { key: string; name: string; industria: string | null; section: number; href: string; v: Bag }
+interface CoRow { key: string; name: string; industria: string | null; section: string; href: string; v: Bag }
 interface AggRow { key: string; name: string; kind: "index" | "fund" | "group"; have: number; total: number; v: Bag }
 
 type SubTab = "ltm" | "acum" | "trim";
@@ -323,7 +323,8 @@ export default function ResumenResultados({ region = "chile" }: { region?: Regio
       const name = c?.company ?? r.name ?? r.ticker;
       rows.push({
         key: r.ticker, name, industria: c?.industria ?? r.industria ?? null,
-        section: c ? ord.sectionIdx(c.company) : Number.MAX_SAFE_INTEGER,
+        // Chile: la sección del orden de Stock Selection. Latam no tiene ese orden: la industria.
+        section: latam ? r.industria ?? "Otras" : String(ord.sectionIdx(name)),
         href: `/${latam ? "latam" : "chile"}?tab=last-ficha&ticker=${encodeURIComponent(fullBBG(r.fullTicker))}`,
         v: finish(whole),
       });
@@ -335,9 +336,29 @@ export default function ResumenResultados({ region = "chile" }: { region?: Regio
         unitMap.set(`${base}-${s.label.toLowerCase()}`, makeUnit(a, seriesMcaps[i], w));
       });
     }
-    rows.sort((x, y) => ord.orderIdx(x.name) - ord.orderIdx(y.name) || x.name.localeCompare(y.name));
+    // Compañías del mismo sector siempre contiguas (una sola franja por sector); "Otras" al final.
+    rows.sort((x, y) => (latam
+      ? Number(x.section === "Otras") - Number(y.section === "Otras") || x.section.localeCompare(y.section)
+      : ord.orderIdx(x.name) - ord.orderIdx(y.name)) || x.name.localeCompare(y.name));
     return { rows, unitMap };
   }, [res, ssByFicha, tc, ord, sub, latam]);
+
+  // Nombre de cada sector. Si la sección sigue con el nombre genérico de la semilla ("Sección 4"),
+  // se usa la industria más repetida entre sus compañías.
+  const sectionNames = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const { section } of rows) {
+      if (out.has(section)) continue;
+      if (latam) { out.set(section, section); continue; }
+      const sec = ord.secciones[Number(section)];
+      if (!sec) { out.set(section, "Otras"); continue; }
+      if (!/^secci[oó]n \d+$/i.test(sec.nombre.trim())) { out.set(section, sec.nombre); continue; }
+      const count = new Map<string, number>();
+      for (const r of rows) if (r.section === section && r.industria) count.set(r.industria, (count.get(r.industria) ?? 0) + 1);
+      out.set(section, [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? sec.nombre);
+    }
+    return out;
+  }, [rows, ord, latam]);
 
   // Índices (peso de index_membership) y fondos (acciones en cartera / acciones de la unidad).
   const aggs = useMemo<AggRow[]>(() => {
@@ -565,14 +586,22 @@ export default function ResumenResultados({ region = "chile" }: { region?: Regio
             </thead>
             <tbody>
               {rows.map((r, i) => {
-                const prev = rows[i - 1];
-                const newSec = i > 0 && prev.section !== r.section;
-                // Bandas por sección: alterna blanco / celeste en cada cambio de industria.
-                let band = 0;
-                for (let j = 1; j <= i; j++) if (rows[j].section !== rows[j - 1].section) band++;
-                const bg = band % 2 === 1 ? SEC_BAND : "#fff";
+                // Con un solo sector (o antes de que llegue Stock Selection) la franja no separa nada.
+                const newSec = sectionNames.size > 1 && rows[i - 1]?.section !== r.section;
+                const bg = "#fff";
                 return (
-                  <tr key={r.key} style={newSec ? { boxShadow: `inset 0 1px 0 ${PATRIA.darkBlue}33` } : undefined}>
+                  <Fragment key={r.key}>
+                  {newSec && (
+                    <tr>
+                      <td colSpan={99} style={{ padding: 0, background: SEC_BG, borderTop: `2px solid ${PATRIA.kingBlue}` }}>
+                        {/* Sticky: el nombre del sector sigue a la vista al scrollear en horizontal. */}
+                        <span style={{ position: "sticky", left: 0, display: "inline-block", padding: roomy ? "5px 12px" : "4px 8px", fontSize: roomy ? 12 : 11, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", whiteSpace: "nowrap", color: PATRIA.darkBlue }}>
+                          {sectionNames.get(r.section)}
+                        </span>
+                      </td>
+                    </tr>
+                  )}
+                  <tr>
                     <td style={{ ...tdx, ...stickyLeft, background: bg, textAlign: "left", fontWeight: 600 }}>
                       <Link href={r.href} title="Abrir su Last Ficha" style={nameLink}>{r.name}</Link>
                     </td>
@@ -580,6 +609,7 @@ export default function ResumenResultados({ region = "chile" }: { region?: Regio
                     {gaps && gapTd("g0")}
                     {valueCells(r.v, bg, false, waitingPrices)}
                   </tr>
+                  </Fragment>
                 );
               })}
 

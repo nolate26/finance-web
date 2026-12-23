@@ -89,7 +89,7 @@ function recColor(rec: string) {
 const T3     = "rgba(13,13,56,0.45)";
 const BORDER = "rgba(13,13,56,0.08)";
 
-const GRID = "95px minmax(150px,1fr) 120px 90px 120px 130px";
+const GRID = "95px 120px minmax(150px,1fr) 90px 120px 130px";
 
 // ── Detail modal ──────────────────────────────────────────────────────────────
 
@@ -456,12 +456,7 @@ function NoteRow({ r, zebra, onClick }: { r: ResearchRecord; zebra: boolean; onC
         {formatDate(r.date)}
       </div>
 
-      {/* Title */}
-      <div style={{ fontSize: 12, color: "#0D0D38", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        {r.title ?? r.subject ?? <span style={{ color: "rgba(13,13,56,0.28)", fontStyle: "italic" }}>No title</span>}
-      </div>
-
-      {/* Category badge */}
+      {/* Type badge */}
       <div>
         <span style={{
           display: "inline-block", fontSize: 10, fontWeight: 700,
@@ -472,6 +467,11 @@ function NoteRow({ r, zebra, onClick }: { r: ResearchRecord; zebra: boolean; onC
         }}>
           {r.category}
         </span>
+      </div>
+
+      {/* Title */}
+      <div style={{ fontSize: 12, color: "#0D0D38", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        {r.title ?? r.subject ?? <span style={{ color: "rgba(13,13,56,0.28)", fontStyle: "italic" }}>No title</span>}
       </div>
 
       {/* Target price */}
@@ -543,16 +543,6 @@ export default function ResearchNotesPanel({ ticker }: Props) {
     [records, fGroup]
   );
 
-  // Bucket the visible records into ordered groups for sectioned display.
-  const sections = useMemo(() => {
-    const map = new Map<Group, ResearchRecord[]>();
-    for (const r of visible) {
-      const g = categoryGroup(r.category);
-      (map.get(g) ?? map.set(g, []).get(g)!).push(r);
-    }
-    return GROUP_ORDER.filter((g) => map.has(g)).map((g) => ({ group: g, rows: map.get(g)! }));
-  }, [visible]);
-
   // ── Empty / no ticker ─────────────────────────────────────────────────────
 
   if (!ticker) {
@@ -605,7 +595,7 @@ export default function ResearchNotesPanel({ ticker }: Props) {
             {visible.length} note{visible.length !== 1 ? "s" : ""}
           </span>
 
-          {/* Group filter */}
+          {/* Type filter */}
           {groups.length > 1 && (
             <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
               <select
@@ -624,7 +614,7 @@ export default function ResearchNotesPanel({ ticker }: Props) {
                   minWidth: 130,
                 }}
               >
-                <option value="">All groups</option>
+                <option value="">All types</option>
                 {groups.map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
               <ChevronDown size={12} style={{ position: "absolute", right: 7, pointerEvents: "none", color: fGroup ? "#2044DC" : T3 }} />
@@ -666,7 +656,7 @@ export default function ResearchNotesPanel({ ticker }: Props) {
             background: "#F5F7FD",
             borderBottom: "1px solid rgba(13,13,56,0.06)",
           }}>
-            {["Date", "Title", "Category", "Target Price", "Recommendation", "From"].map((h) => (
+            {["Date", "Type", "Title", "Target Price", "Recommendation", "From"].map((h) => (
               <div key={h} style={{ fontSize: 9, fontWeight: 700, letterSpacing: "0.09em", color: T3, textTransform: "uppercase", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {h}
               </div>
@@ -675,35 +665,12 @@ export default function ResearchNotesPanel({ ticker }: Props) {
 
           {visible.length === 0 ? (
             <div style={{ padding: "32px 18px", textAlign: "center", fontSize: 12, color: T3 }}>
-              No notes for this group
+              No notes of this type
             </div>
           ) : (
-            sections.map(({ group, rows }) => {
-              const gc = groupColor(group);
-              return (
-                <div key={group}>
-                  {/* Group / section header */}
-                  <div style={{
-                    display: "flex", alignItems: "center", gap: 8,
-                    padding: "7px 18px",
-                    background: gc.bg,
-                    borderTop: "1px solid rgba(13,13,56,0.05)",
-                    borderBottom: `1px solid ${gc.border}`,
-                  }}>
-                    <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: gc.text }}>
-                      {group}
-                    </span>
-                    <span style={{ fontSize: 10, fontWeight: 600, color: gc.text, opacity: 0.7, fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums" }}>
-                      {rows.length}
-                    </span>
-                  </div>
-
-                  {rows.map((r, idx) => (
-                    <NoteRow key={r.id} r={r} zebra={idx % 2 === 1} onClick={() => setSelected(r)} />
-                  ))}
-                </div>
-              );
-            })
+            visible.map((r, idx) => (
+              <NoteRow key={r.id} r={r} zebra={idx % 2 === 1} onClick={() => setSelected(r)} />
+            ))
           )}
         </div>
       </div>

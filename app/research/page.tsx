@@ -107,8 +107,8 @@ const GROUP_COLORS: Record<Group, { bg: string; border: string; text: string }> 
 };
 function groupColor(g: Group) { return GROUP_COLORS[g]; }
 
-// Cuántas notas (más recientes) se muestran por categoría antes de expandir.
-const PREVIEW_COUNT = 4;
+// Lista única por fecha (la API ya la entrega de más nueva a más antigua), por tandas.
+const PAGE_SIZE = 50;
 
 // Recommendation pill colour by direction.
 function recColor(rec: string) {
@@ -122,7 +122,7 @@ function recColor(rec: string) {
   return { bg: "rgba(13,13,56,0.10)", border: "rgba(13,13,56,0.26)", text: "rgba(13,13,56,0.62)" };
 }
 
-const GRID = "110px 150px minmax(160px,1fr) 120px 90px 120px 140px 36px";
+const GRID = "110px 120px 150px minmax(160px,1fr) 90px 120px 140px 36px";
 
 /**
  * Ancho mínimo de la lista = suma de las columnas de GRID (926px) + los 7 gaps
@@ -648,6 +648,20 @@ function NoteRow({ r, zebra, onClick, phone }: { r: ResearchRecord; zebra: boole
         {formatDate(r.date)}
       </div>
 
+      {/* Type badge */}
+      <div>
+        <span style={{
+          display: "inline-block",
+          fontSize: 10, fontWeight: 700,
+          padding: "2px 8px", borderRadius: 6,
+          background: col.bg, border: `1px solid ${col.border}`, color: col.text,
+          whiteSpace: "nowrap", maxWidth: "100%",
+          overflow: "hidden", textOverflow: "ellipsis",
+        }}>
+          {r.category}
+        </span>
+      </div>
+
       {/* Company + industry — las notas generales (dismiss) no cuelgan de ninguna
           compañía: se muestra el chip y debajo, en gris, el valor original. */}
       <div style={{ minWidth: 0 }}>
@@ -673,20 +687,6 @@ function NoteRow({ r, zebra, onClick, phone }: { r: ResearchRecord; zebra: boole
         <div style={{ fontSize: 12, color: "#0D0D38", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {r.title ?? r.subject ?? <span style={{ color: "rgba(13,13,56,0.62)" }}>No title</span>}
         </div>
-      </div>
-
-      {/* Category badge */}
-      <div>
-        <span style={{
-          display: "inline-block",
-          fontSize: 10, fontWeight: 700,
-          padding: "2px 8px", borderRadius: 6,
-          background: col.bg, border: `1px solid ${col.border}`, color: col.text,
-          whiteSpace: "nowrap", maxWidth: "100%",
-          overflow: "hidden", textOverflow: "ellipsis",
-        }}>
-          {r.category}
-        </span>
       </div>
 
       {/* Target price */}
@@ -1099,8 +1099,8 @@ export default function ResearchPage() {
   // ocupaban la primera pantalla entera antes de la primera nota.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const isAdmin = useIsAdmin();
-  // Categorías expandidas (por defecto se muestran las más recientes; al hacer clic se ven todas).
-  const [expanded, setExpanded] = useState<Set<Group>>(new Set());
+  // Cuántas notas se muestran; "Show more" agrega de a PAGE_SIZE.
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
   // Active filters
   const [fCompany,  setFCompany]  = useState("");
@@ -1157,32 +1157,12 @@ export default function ResearchPage() {
     [records]
   );
 
-  // Bucket the visible records into ordered sections.
-  const sections = useMemo(() => {
-    const map = new Map<Group, ResearchRecord[]>();
-    for (const r of visible) {
-      const g = categoryGroup(r.category);
-      (map.get(g) ?? map.set(g, []).get(g)!).push(r);
-    }
-    return GROUP_ORDER.filter((g) => map.has(g)).map((g) => ({ group: g, rows: map.get(g)! }));
-  }, [visible]);
-
   const activeFilterCount = [fCompany, fGroup, fFrom, fIndustry, fDateFrom, fDateTo].filter(Boolean).length;
 
   const clearAll = () => {
     setFCompany(""); setFGroup(""); setFFrom("");
     setFIndustry(""); setFDateFrom(""); setFDateTo(""); setFSearch("");
   };
-
-  const toggleGroup = (g: Group) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(g)) next.delete(g); else next.add(g);
-      return next;
-    });
-
-  // Con una búsqueda activa mostramos todas las coincidencias (no truncamos por categoría).
-  const forceExpand = fSearch.trim().length > 0;
 
   return (
     <div className="page-shell" style={{ maxWidth: 1280 }}>
@@ -1256,7 +1236,7 @@ export default function ResearchPage() {
         <div className={filtersOpen ? undefined : "hide-phone"} style={{ display: "contents" }}>
         <FilterSelect label="Industry"   value={fIndustry} options={filters.industries} onChange={setFIndustry} />
         <FilterSelect label="Company"    value={fCompany}  options={filters.companies}  onChange={setFCompany}  />
-        <FilterSelect label="Group"      value={fGroup}    options={groups as unknown as string[]} onChange={(v) => setFGroup(v as "" | Group)} />
+        <FilterSelect label="Type"       value={fGroup}    options={groups as unknown as string[]} onChange={(v) => setFGroup(v as "" | Group)} />
         <FilterSelect label="From"       value={fFrom}     options={filters.froms}       onChange={setFFrom}     />
 
         {/* Date range */}
@@ -1330,7 +1310,7 @@ export default function ResearchPage() {
           background: "#F5F7FD",
           borderBottom: "1px solid rgba(13,13,56,0.07)",
         }}>
-          {["Date", "Company", "Title", "Category", "Target Price", "Recommendation", "From", ""].map((h, i) => (
+          {["Date", "Type", "Company", "Title", "Target Price", "Recommendation", "From", ""].map((h, i) => (
             <div key={h || `c${i}`} style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.09em", color: "rgba(13,13,56,0.62)", textTransform: "uppercase", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {h}
             </div>
@@ -1349,77 +1329,25 @@ export default function ResearchPage() {
             <div style={{ fontSize: 12, color: "rgba(13,13,56,0.45)" }}>Try adjusting or clearing the active filters</div>
           </div>
         ) : (
-          sections.map(({ group, rows }) => {
-            const gc = groupColor(group);
-            const isOpen      = forceExpand || expanded.has(group);
-            const canCollapse = !forceExpand && rows.length > PREVIEW_COUNT;
-            const shown       = isOpen ? rows : rows.slice(0, PREVIEW_COUNT);
-            const hiddenCount = rows.length - shown.length;
-            return (
-              <div key={group}>
-                {/* Group / section header — clickeable para expandir/colapsar */}
-                <div
-                  onClick={canCollapse ? () => toggleGroup(group) : undefined}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
-                    padding: "8px 20px",
-                    background: gc.bg,
-                    borderTop: "1px solid rgba(13,13,56,0.05)",
-                    borderBottom: `1px solid ${gc.border}`,
-                    cursor: canCollapse ? "pointer" : "default",
-                    userSelect: "none",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    {canCollapse && (
-                      <ChevronDown
-                        size={13}
-                        style={{
-                          color: gc.text,
-                          transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)",
-                          transition: "transform 0.15s",
-                        }}
-                      />
-                    )}
-                    <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: gc.text }}>
-                      {group}
-                    </span>
-                    <span style={{ fontSize: 10, fontWeight: 600, color: gc.text, opacity: 0.7, fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums" }}>
-                      {rows.length}
-                    </span>
-                  </div>
-                  {canCollapse && (
-                    <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", color: gc.text, opacity: 0.75 }}>
-                      {isOpen ? "Show less" : `Show all ${rows.length}`}
-                    </span>
-                  )}
-                </div>
+          <>
+            {visible.slice(0, limit).map((r, idx) => (
+              <NoteRow key={r.id} r={r} zebra={idx % 2 === 1} onClick={() => setSelected(r)} phone={isPhone} />
+            ))}
 
-                {shown.map((r, idx) => (
-                  <NoteRow key={r.id} r={r} zebra={idx % 2 === 1} onClick={() => setSelected(r)} phone={isPhone} />
-                ))}
-
-                {/* Footer expand — visible sólo cuando hay filas ocultas */}
-                {canCollapse && !isOpen && (
-                  <button
-                    onClick={() => toggleGroup(group)}
-                    style={{
-                      display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                      width: "100%", padding: "9px 20px",
-                      background: "transparent", border: "none",
-                      borderBottom: "1px solid rgba(13,13,56,0.05)",
-                      color: gc.text, fontSize: 11, fontWeight: 700,
-                      cursor: "pointer", transition: "background 0.1s",
-                    }}
-                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = gc.bg; }}
-                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "transparent"; }}
-                  >
-                    <ChevronDown size={13} /> Show {hiddenCount} more {group.toLowerCase()} note{hiddenCount === 1 ? "" : "s"}
-                  </button>
-                )}
-              </div>
-            );
-          })
+            {visible.length > limit && (
+              <button
+                onClick={() => setLimit((n) => n + PAGE_SIZE)}
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                  width: "100%", padding: "11px 20px",
+                  background: "transparent", border: "none",
+                  color: "#2044DC", fontSize: 11, fontWeight: 700, cursor: "pointer",
+                }}
+              >
+                <ChevronDown size={13} /> Show {Math.min(PAGE_SIZE, visible.length - limit)} more of {visible.length - limit} remaining
+              </button>
+            )}
+          </>
         )}
         </div>
        </div>
