@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normalizeTicker } from "@/lib/issuer";
 import { normBBG } from "@/lib/bbg";
-import { parseRegion, loadMaestraByTicker } from "@/lib/region";
+import { parseRegion, loadMaestraByTicker, showsIn } from "@/lib/region";
 import { isBlankKpi, kpiFmt, kpiIndent, kpiLabel } from "@/lib/fichaKpi";
 import { SS_SECTION, ssLinesOf, SS_STOCK_LINES } from "@/lib/fichaSs";
 
@@ -316,7 +316,7 @@ export async function GET(request: NextRequest) {
   try {
     // ── Lista de compañías ──
     if (!tickerParam) {
-      // ?region=chile (default) | latam — por country_risk de la maestra (lib/region).
+      // ?region=chile (default) | latam — por country_risk; las de Stock Selection, en las dos (lib/region).
       const region = parseRegion(request.nextUrl.searchParams.get("region"));
       const [coRows, coLast, bkRows, bkLast, names, maestra] = await Promise.all([
         prisma.fichaStatement.groupBy({ by: ["ticker"], _max: { updatedAt: true } }),
@@ -326,7 +326,7 @@ export async function GET(request: NextRequest) {
         companyNames(),
         loadMaestraByTicker(),
       ]);
-      const inRegion = (t: string) => (maestra.get(normBBG(t) ?? "") ?? { region: "chile" }).region === region;
+      const inRegion = (t: string) => showsIn(maestra.get(normBBG(t) ?? ""), region);
       const build = async (
         kind: LastFichaKind,
         allRows: { ticker: string; _max: { updatedAt: Date | null } }[],

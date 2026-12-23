@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin, getSessionUser } from "@/lib/auth";
 import { normBBG } from "@/lib/bbg";
 import { logAdminChanges, ENTITY } from "@/lib/adminLog";
-import { regionOfCountry, type Region } from "@/lib/region";
+import { loadMaestraByTicker, type Region } from "@/lib/region";
 import { fxLooksWrong } from "@/lib/fxRange";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +29,8 @@ export interface FichaAdminRow {
   ticker: string;
   kind: FichaKind;               // ficha de empresa (ficha_*) o de banco (bank_ficha_*)
   name: string | null;           // nombre en la maestra; null = no está
-  region: Region;                // dónde se ve: Chile (country_risk CL) o Latam (el resto)
+  region: Region;                // su país: Chile (country_risk CL) o Latam (el resto); mide "atrasada"
+  regions: Region[];             // dónde se ve: las de Latam que están en Stock Selection, en las dos
   status: "ok" | "warn" | "error";
   issues: string[];
   currency: string | null;
@@ -81,19 +82,15 @@ export async function GET() {
         FROM ${TABLES[kind].st} GROUP BY ticker`;
     const kpQuery = (kind: FichaKind) => prisma.$queryRaw<{ ticker: string; n: number; upd: Date | null }[]>`
         SELECT ticker, COUNT(*)::int AS n, MAX(updated_at) AS upd FROM ${TABLES[kind].kp} GROUP BY ticker`;
-    const [coSt, coKp, bkSt, bkKp, cm, emp] = await Promise.all([
+    const [coSt, coKp, bkSt, bkKp, cm, maestra] = await Promise.all([
       stQuery("company"), kpQuery("company"), stQuery("bank"), kpQuery("bank"),
       prisma.$queryRaw<{ ticker: string; n: number }[]>`
         SELECT ticker, COUNT(*)::int AS n FROM ficha_comments GROUP BY ticker`,
-      prisma.empresasIndustriasV2.findMany({ select: { tickerBloomberg: true, nombreChile: true, nombreLatam: true, countryRisk: true } }),
+      loadMaestraByTicker(),
     ]);
 
     const names = new Map<string, string>();
-    const regions = new Map<string, Region>();
-    for (const e of emp) {
-      const k = normBBG(e.tickerBloomberg), nm = (e.nombreChile?.trim() || e.nombreLatam?.trim())?.replace(/-[AB]$/i, "");
-      if (k && !names.has(k)) { names.set(k, nm || k); regions.set(k, regionOfCountry(e.countryRisk)); }
-    }
+    for (const [k, e] of maestra) names.set(k, e.name ?? k);
 
     const cmBy = new Map(cm.map((r) => [r.ticker, r.n]));
     const data = {
@@ -108,7 +105,7 @@ export async function GET() {
       ...[...cmBy.keys()].filter((t) => !has("company", t) && !has("bank", t)).map((ticker) => ({ kind: "company" as const, ticker })),
     ];
     // "Atrasada" se mide dentro de su región: cada una tiene su propia temporada.
-    const regionOf = (t: string): Region => regions.get(normBBG(t) ?? t) ?? "chile";
+    const regionOf = (t: string): Region => maestra.get(normBBG(t) ?? t)?.region ?? "chile";
     const newestByRegion = new Map<Region, number>();
     for (const r of [...coSt, ...bkSt]) newestByRegion.set(regionOf(r.ticker), Math.max(newestByRegion.get(regionOf(r.ticker)) ?? -1, r.qmax ?? -1));
 
@@ -142,7 +139,8 @@ export async function GET() {
       const upd = [s?.upd, k?.upd].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0];
       return {
         ticker: t, kind, name,
-        region: regions.get(norm) ?? "chile",
+        region: regionOf(t),
+        regions: maestra.get(norm)?.regions ?? ["chile"],
         status: errors.length ? "error" : warns.length ? "warn" : "ok",
         issues: [...errors, ...warns],
         currency: s?.cur ?? null,

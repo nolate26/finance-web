@@ -755,8 +755,12 @@ export default function StockSelectionV1() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [pricesLoading, setPricesLoading] = useState(false);
+  // TC: por defecto el FX de las fichas del trimestre elegido (data.fx); 900 sólo si no hay.
+  // Una vez editado a mano, cambiar de trimestre o traer precios no lo pisa.
   const [tc, setTc] = useState(900);
   const [tcInput, setTcInput] = useState("900");
+  const tcTouched = useRef(false);
+  const applyFichaFx = useCallback((fx: number) => { tcTouched.current = false; setTc(fx); setTcInput(String(fx)); }, []);
   const [search, setSearch] = useState("");
   const [sector, setSector] = useState("all");
   const [sortKey, setSortKey] = useState(FIXED_KEY);
@@ -838,10 +842,14 @@ export default function StockSelectionV1() {
     const qs = params.toString();
     fetch(`/api/chile/stock-selection-v1${qs ? `?${qs}` : ""}`)
       .then((r) => r.json())
-      .then((d: SsV1Payload & { error?: string }) => { if (d.error) setError(true); else setData(d); })
+      .then((d: SsV1Payload & { error?: string }) => { 
+        if (d.error) { setError(true); return; }
+        setData(d);
+        if (!tcTouched.current && d.fx) applyFichaFx(d.fx);
+      })
       .catch(() => setError(true))
       .finally(() => { setLoading(false); setPricesLoading(false); });
-  }, []);
+  }, [applyFichaFx]);
   useEffect(() => { load(false, null); }, [load]);
 
   const changePeriod = (key: string) => { setSelPeriod(key); load(data?.withPrices ?? false, key); };
@@ -1003,7 +1011,8 @@ export default function StockSelectionV1() {
 
   const applyTc = () => {
     const v = parseFloat(tcInput.replace(",", "."));
-    if (isFinite(v) && v > 0) setTc(v); else setTcInput(String(tc));
+    if (!isFinite(v) || v <= 0) { setTcInput(String(tc)); return; }
+    if (v !== tc) { tcTouched.current = v !== data?.fx; setTc(v); }
   };
   const sortBy = (id: string) => {
     if (id === sortKey) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -1032,7 +1041,7 @@ export default function StockSelectionV1() {
       { k: "“NM” vs “—”", v: "“—” = dato no disponible. “NM” = no significativo: múltiplos con numerador o denominador ≤ 0 (utilidad, EBITDA, patrimonio o capital invertido negativo), ROE / ROIC negativos o sobre base ≤ 0, y variaciones a/a sobre base ≤ 0 o con período actual negativo. Las filas con NM se ordenan al final." },
       { k: "Fuentes", v: "ficha_statements (fundamentales trimestrales reportados, en millones, moneda local; macro “Send Ficha”; los bancos desde bank_ficha_statements, macro SubirFichaBanco, con Tangible Equity como patrimonio y sin EBITDA ni deuda neta) · model_headers / model_financials y bank_headers / bank_financials (proyecciones 2026E–2027E, payout, Rec y TP del modelo del analista) · empresas_industrias_v2 (homologación nombre → ticker Bloomberg / Yahoo y sector) · Yahoo Finance (precios) · ticker_return_snapshot (retornos)." },
       { k: "Transición", v: "mientras falten fichas o modelos, la compañía se marca: “sin ficha” (columna Empresa en rosa) = fundamentales vacíos para el trimestre; “sin modelo” = sin proyecciones, payout ni Rec/TP. Las acciones también salen sólo de la ficha: sin ficha no hay M.Cap ni múltiplos, y la compañía no pesa en los agregados de índices y fondos hasta que se cargue." },
-      { k: "Moneda", f: "USD → USD · CLP → ÷ TC", v: "todos los montos quedan en USD millones; el TC USD/CLP es editable arriba. Monedas no soportadas (p. ej. GBp) → “—”." },
+      { k: "Moneda", f: "USD → USD · CLP → ÷ TC", v: "todos los montos quedan en USD millones; el TC USD/CLP parte en el FX más repetido entre las fichas en CLP del trimestre y es editable arriba. Monedas no soportadas (p. ej. GBp) → “—”." },
       { k: "Períodos", v: `n = ${pN} (último trimestre cargado) · n-4 = ${pN4} (mismo trimestre, año previo) · LTM = suma de los últimos 4 trimestres (${ltmLbl}).` },
       { k: "Series A/B", v: "cada serie usa su propio precio y nº de acciones; las filas A/B prorratean los fundamentales por su % de acciones; la consolidada usa el fundamental completo contra el M.Cap total (Σ de las series)." },
       { k: "Orden", v: "por defecto, el orden por sector que se define en Admin Issues → Stock Selection (Chile) →Orden y secciones (los bordes separan secciones; las dobles van consolidada → A → B). Clic en una columna para reordenar; “Orden por sector” vuelve al fijo. Compañías fuera del listado → al final." },
@@ -1182,6 +1191,12 @@ export default function StockSelectionV1() {
             <input type="text" inputMode="decimal" value={tcInput} onChange={(e) => setTcInput(e.target.value)} onBlur={applyTc}
               onKeyDown={(e) => { if (e.key === "Enter") applyTc(); }}
               style={{ width: 64, padding: "3px 6px", fontSize: 12, fontFamily: FONT_SECONDARY, fontVariantNumeric: "tabular-nums", textAlign: "right", border: `1px solid ${BORDER}`, borderRadius: 4, background: "#fff", color: TEXT1, outline: "none" }} />
+            {data.fx == null ? <span style={{ fontSize: 10.5, color: TEXT3 }}>sin FX en fichas</span>
+              : tc === data.fx ? <span title="El FX más repetido entre las fichas en CLP de este trimestre (celda C6 de la hoja)" style={{ fontSize: 10.5, color: TEXT3 }}>FX fichas</span>
+              : <button onClick={() => applyFichaFx(data.fx!)} title="Volver al FX de las fichas de este trimestre"
+                  style={{ fontSize: 10.5, fontWeight: 700, color: PATRIA.kingBlue, background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline" }}>
+                  volver a {data.fx.toLocaleString("en-US")}
+                </button>}
           </div>
           <button onClick={() => load(true, selPeriod)} disabled={pricesLoading}
             style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 14px", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: pricesLoading ? "default" : "pointer", color: "#fff", background: INK, border: "none", opacity: pricesLoading ? 0.7 : 1 }}>

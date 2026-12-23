@@ -142,11 +142,13 @@ export default function FichasAdminPanel() {
                     </td>
                     <td style={{ ...td, color: r.name ? TEXT1 : NEG, fontStyle: r.name ? undefined : "italic" }} className="hide-phone">
                       {r.name ?? "no está"}
-                      {/* Dónde se ve la ficha: Chile o Latam (country_risk de la maestra). */}
-                      <span title={r.region === "latam" ? "Se ve en Latam (country_risk distinto de CL)" : "Se ve en Chile"}
-                        style={{ marginLeft: 6, fontSize: 9, fontWeight: 700, fontStyle: "normal", letterSpacing: "0.04em", borderRadius: 3, padding: "1px 5px", color: r.region === "latam" ? PATRIA.orange : PATRIA.kingBlue, background: r.region === "latam" ? "rgba(255,107,6,0.12)" : "rgba(32,68,220,0.10)" }}>
-                        {r.region === "latam" ? "LATAM" : "CHILE"}
+                      {/* Dónde se ve la ficha: según su país, y las de Stock Selection en las dos. */}
+                      {r.regions.map((reg) => (
+                      <span key={reg} title={r.regions.length > 1 ? "Se ve en Chile y en Latam: no es chilena, pero está en Stock Selection" : reg === "latam" ? "Se ve en Latam (country_risk distinto de CL)" : "Se ve en Chile"}
+                        style={{ marginLeft: 6, fontSize: 9, fontWeight: 700, fontStyle: "normal", letterSpacing: "0.04em", borderRadius: 3, padding: "1px 5px", color: reg === "latam" ? PATRIA.orange : PATRIA.kingBlue, background: reg === "latam" ? "rgba(255,107,6,0.12)" : "rgba(32,68,220,0.10)" }}>
+                        {reg === "latam" ? "LATAM" : "CHILE"}
                       </span>
+                      ))}
                     </td>
                     <td style={{ ...td, textAlign: "center", whiteSpace: "nowrap" }} className="hide-phone">{r.currency ?? "—"}{r.fx != null ? ` · ${r.fx.toLocaleString("en-US")}` : ""}</td>
                     <td style={{ ...td, textAlign: "center", whiteSpace: "nowrap" }} className="hide-phone">{r.yearMin != null ? `${r.yearMin}–${r.yearMax}` : "—"}</td>

@@ -8,8 +8,8 @@ import { missingFromMaster, masterMissingMessage } from '@/lib/masterTickers';
 // sin sesión (la macro no manda cookie; la ruta queda fuera del matcher del middleware).
 //
 // Body: { ticker, currency,
-//         holding:  [{ field, value }],                                  ← filas 9, 10, 11, 13, 14
-//         stakes:   [{ name, order, pct, ccy, isPrivate }],              ← desde la fila 16
+//         holding:  [{ field, value }],                                  ← filas 9, 10, 12, 13
+//         stakes:   [{ name, order, pct, ccy, intlShares | null, isPrivate }],  ← desde la fila 15
 //         privates: [{ name, multiple,
 //                      fields:      [{ field, value | null }],           ← Target Multiple … ROE LTM
 //                      projections: [{ field, year, value | null }] }] } ← EBITDA / Net Income por año
@@ -71,6 +71,7 @@ const bodySchema = z.object({
     order:     z.number({ invalid_type_error: 'stakes.order debe ser numérico' }).int(),
     pct:       num('stakes.pct'),
     ccy:       reqString('stakes.ccy', 10).transform((s) => s.toUpperCase()),
+    intlShares: num('stakes.intlShares').nullable().default(null), // "# acciones internacional" (columna G)
     isPrivate: z.boolean({ invalid_type_error: 'stakes.isPrivate debe ser true/false' }),
   })).min(1, 'stakes viene vacío'),
   privates: z.array(privateSchema).default([]),
@@ -162,6 +163,7 @@ export async function POST(request: Request) {
           stakeOrder: s.order,
           pct: String(s.pct),
           ccy: s.ccy,
+          intlShares: dec(s.intlShares),
           isPrivate: s.isPrivate,
           ...(privCols.get(s.name) ?? {}),
         })),

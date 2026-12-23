@@ -573,7 +573,7 @@ COMMENT ON COLUMN ai.reported_financials_comments.updated_at IS 'Última edició
 CREATE VIEW ai.holding_discount_inputs AS
 SELECT h.ticker AS bbg_ticker, d.currency, h.field, h.field_order, h.value::float8 AS value, d.updated_at
   FROM dcto_holding_fields h JOIN dcto_headers d ON d.ticker = h.ticker;
-COMMENT ON VIEW ai.holding_discount_inputs IS 'Datos del HOLDING para el cálculo de descuento holding (hoja "Send Dcto" del analista): pares etiqueta/valor libres (p.ej. market cap, deuda neta del holding). Foto: cada carga reemplaza todo lo del ticker.';
+COMMENT ON VIEW ai.holding_discount_inputs IS 'Datos del HOLDING para el cálculo de descuento holding (hoja "Send Dcto" del analista): pares etiqueta/valor libres (p.ej. descuento holding L5Y, número de acciones, umbrales de alerta). Foto: cada carga reemplaza todo lo del ticker.';
 COMMENT ON COLUMN ai.holding_discount_inputs.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker. Es el holding.';
 COMMENT ON COLUMN ai.holding_discount_inputs.currency IS 'Moneda reportada del holding.';
 COMMENT ON COLUMN ai.holding_discount_inputs.field IS 'Etiqueta de la fila tal como está en la planilla.';
@@ -586,7 +586,7 @@ CREATE VIEW ai.holding_discount_stakes AS
 SELECT s.ticker AS bbg_ticker, s.name AS subsidiary, s.stake_order, s.pct::float8 AS stake_pct, s.ccy AS subsidiary_currency, s.is_private,
        s.multiple AS multiple_type, s.target_multiple::float8 AS target_multiple, s.book_value_ltm::float8 AS book_value_ltm,
        s.ebitda_ltm::float8 AS ebitda_ltm, s.net_income_ltm::float8 AS net_income_ltm, s.dfn_ltm::float8 AS net_debt_ltm,
-       s.equity::float8 AS equity, s.roe_ltm::float8 AS roe_ltm, d.updated_at
+       s.equity::float8 AS equity, s.roe_ltm::float8 AS roe_ltm, s.intl_shares::float8 AS intl_shares, d.updated_at
   FROM dcto_stakes s JOIN dcto_headers d ON d.ticker = s.ticker;
 COMMENT ON VIEW ai.holding_discount_stakes IS 'Participaciones del holding en sus filiales ("Stakes in Subsidiaries") para el descuento holding. is_private = true: filial no listada, valorizada por múltiplo con los campos de esta misma fila; las listadas (false) se valorizan a mercado y traen esos campos en NULL. Foto por holding.';
 COMMENT ON COLUMN ai.holding_discount_stakes.bbg_ticker IS 'Ticker Bloomberg canónico en MAYÚSCULA con yellow key ("CAP CI EQUITY"). Cruza por igualdad con securities.bbg_ticker. Es el holding.';
@@ -603,6 +603,7 @@ COMMENT ON COLUMN ai.holding_discount_stakes.net_income_ltm IS 'Utilidad neta LT
 COMMENT ON COLUMN ai.holding_discount_stakes.net_debt_ltm IS 'Deuda financiera neta LTM (privadas).';
 COMMENT ON COLUMN ai.holding_discount_stakes.equity IS 'Equity (privadas).';
 COMMENT ON COLUMN ai.holding_discount_stakes.roe_ltm IS 'ROE LTM (privadas), como viene de Excel.';
+COMMENT ON COLUMN ai.holding_discount_stakes.intl_shares IS 'Número de acciones de la filial internacional (columna "# acciones internacional"), en la unidad de la planilla. NULL si no aplica.';
 COMMENT ON COLUMN ai.holding_discount_stakes.updated_at IS 'Última carga.';
 
 -- ── ai.holding_discount_projections ──────────────────────────────────────────
@@ -1031,7 +1032,7 @@ COMMENT ON TABLE public.ficha_tickers IS 'Empresas de cada ficha PDF multi-empre
 COMMENT ON TABLE public.bank_ficha_statements IS 'Estados financieros reportados de la ficha de BANCOS (hoja Send Ficha, macro SubirFichaBanco → /api/ficha/ingest kind=bank). Mismas columnas que ficha_statements. Vista para IA: ai.reported_bank_financials.';
 COMMENT ON TABLE public.bank_ficha_kpis IS 'KPIs reportados de la ficha de BANCOS. Mismas columnas que ficha_kpis. Vista para IA: ai.reported_bank_kpis.';
 COMMENT ON TABLE public.dcto_headers IS 'Descuento holding: una fila por holding cargado (hoja Send Dcto, macro SubirDcto → /api/dcto/ingest). Cada carga borra el ticker en cascada y reinserta.';
-COMMENT ON TABLE public.dcto_holding_fields IS 'Descuento holding: datos del holding (etiqueta/valor, filas 9-14 de la hoja). Vista para IA: ai.holding_discount_inputs.';
+COMMENT ON TABLE public.dcto_holding_fields IS 'Descuento holding: datos del holding (etiqueta/valor, filas 9-13 de la hoja). Vista para IA: ai.holding_discount_inputs.';
 COMMENT ON TABLE public.dcto_stakes IS 'Descuento holding: participaciones en filiales; las privadas traen su bloque de valorización. Vista para IA: ai.holding_discount_stakes.';
 COMMENT ON TABLE public.dcto_projections IS 'Descuento holding: EBITDA / Net Income proyectados de las filiales privadas. Vista para IA: ai.holding_discount_projections.';
 COMMENT ON TABLE public.pick_sectors IS 'Sectores de Top Picks, por región (CHILE / LATAM).';

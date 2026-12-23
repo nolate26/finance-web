@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normBBG } from "@/lib/bbg";
-import { qKey, loadModelPicks } from "@/lib/ssFichaModel";
-import { parseRegion, loadMaestraByTicker } from "@/lib/region";
+import { qKey, loadModelPicks, quarterFx } from "@/lib/ssFichaModel";
+import { parseRegion, loadMaestraByTicker, showsIn } from "@/lib/region";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +67,8 @@ export async function GET(request: NextRequest) {
   try {
     // ?region=chile (default) | latam — por country_risk de la maestra (lib/region). Cada región
     // tiene su propio trimestre vigente: una ficha brasileña no reinicia la temporada chilena.
+    // Las no chilenas de Stock Selection (Mercado Libre) se muestran también en Chile, pero ni
+    // el trimestre vigente ni el FX por defecto salen de ellas: eso lo definen las locales.
     const region = parseRegion(request.nextUrl.searchParams.get("region"));
     const [allRows, picks, maestra] = await Promise.all([
       prisma.fichaStatement.findMany({
@@ -76,7 +78,8 @@ export async function GET(request: NextRequest) {
       loadModelPicks([2026, 2027]),
       loadMaestraByTicker(),
     ]);
-    const rows = allRows.filter((r) => (maestra.get(normBBG(r.ticker) ?? "")?.region ?? "chile") === region);
+    const rows = allRows.filter((r) => showsIn(maestra.get(normBBG(r.ticker) ?? ""), region));
+    const isHome = (k: string | null) => (maestra.get(k ?? "")?.region ?? "chile") === region;
 
     const metricOf = new Map<string, string>(METRICS.map((m) => [`${m.section}|${m.line}`, m.metric]));
     interface Co { fullTicker: string; currency: string; m: Map<string, Series>; lastQ: number; fxByQ: Map<number, number> }
@@ -100,7 +103,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Trimestre vigente: el más reciente de todas las fichas (o el pedido con ?fy=&q=).
-    let nKey = Math.max(0, ...[...byTicker.values()].map((c) => c.lastQ));
+    let nKey = Math.max(0, ...[...byTicker].filter(([k]) => isHome(k)).map(([, c]) => c.lastQ));
     const fyP = parseInt(request.nextUrl.searchParams.get("fy") ?? "", 10);
     const qP = parseInt(request.nextUrl.searchParams.get("q") ?? "", 10);
     if (Number.isFinite(fyP) && qP >= 1 && qP <= 4) nKey = qKey(fyP, qP);
@@ -137,7 +140,6 @@ export async function GET(request: NextRequest) {
 
     const companies: ResumenCompany[] = [];
     const pending: ResumenPending[] = [];
-    const fxCount = new Map<number, number>();
     for (const [ticker, co] of byTicker) {
       if (co.lastQ < nKey) {
         if (co.lastQ) pending.push({ ticker, fullTicker: co.fullTicker, lastLabel: `${co.lastQ % 10}Q ${Math.floor(co.lastQ / 10)}`, name: maestra.get(ticker)?.name ?? null });
@@ -162,13 +164,8 @@ export async function GET(request: NextRequest) {
         flows,
       });
     }
-    // FX de las fichas del trimestre: el más repetido (todas las de una subida comparten la celda C6).
-    for (const r of rows) {
-      if (r.periodType !== "Q" || qKey(r.year, r.quarter) !== nKey) continue;
-      const fx = Number(r.fx);
-      if (fx > 0) fxCount.set(fx, (fxCount.get(fx) ?? 0) + 1);
-    }
-    const fx = [...fxCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    // El mismo TC por defecto de Stock Selection. Latam no usa uno común: cada ficha trae el suyo.
+    const fx = region === "chile" ? await quarterFx(fy, q) : null;
 
     const modelEbit: ResumenPayload["modelEbit"] = {};
     for (const [t, p] of picks) modelEbit[t] = { y26: p.years.get(2026)?.ebit ?? null, y27: p.years.get(2027)?.ebit ?? null };

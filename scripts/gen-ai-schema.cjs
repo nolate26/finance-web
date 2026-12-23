@@ -457,7 +457,7 @@ SELECT c.ticker AS bbg_ticker, c.year AS fiscal_year, c.quarter, c.source, c.sec
 
 // ════════════════════════ DESCUENTO HOLDING (hoja Send Dcto) ════════════════════════
 V("holding_discount_inputs",
-  "Datos del HOLDING para el cálculo de descuento holding (hoja \"Send Dcto\" del analista): pares etiqueta/valor libres (p.ej. market cap, deuda neta del holding). Foto: cada carga reemplaza todo lo del ticker.",
+  "Datos del HOLDING para el cálculo de descuento holding (hoja \"Send Dcto\" del analista): pares etiqueta/valor libres (p.ej. descuento holding L5Y, número de acciones, umbrales de alerta). Foto: cada carga reemplaza todo lo del ticker.",
   `
 SELECT h.ticker AS bbg_ticker, d.currency, h.field, h.field_order, h.value::float8 AS value, d.updated_at
   FROM dcto_holding_fields h JOIN dcto_headers d ON d.ticker = h.ticker`,
@@ -472,7 +472,7 @@ V("holding_discount_stakes",
 SELECT s.ticker AS bbg_ticker, s.name AS subsidiary, s.stake_order, s.pct::float8 AS stake_pct, s.ccy AS subsidiary_currency, s.is_private,
        s.multiple AS multiple_type, s.target_multiple::float8 AS target_multiple, s.book_value_ltm::float8 AS book_value_ltm,
        s.ebitda_ltm::float8 AS ebitda_ltm, s.net_income_ltm::float8 AS net_income_ltm, s.dfn_ltm::float8 AS net_debt_ltm,
-       s.equity::float8 AS equity, s.roe_ltm::float8 AS roe_ltm, d.updated_at
+       s.equity::float8 AS equity, s.roe_ltm::float8 AS roe_ltm, s.intl_shares::float8 AS intl_shares, d.updated_at
   FROM dcto_stakes s JOIN dcto_headers d ON d.ticker = s.ticker`,
   {
     bbg_ticker: TICKER + " Es el holding.", subsidiary: "Nombre de la filial (texto libre de la planilla, no es ticker).", stake_order: "Orden en la hoja.",
@@ -480,7 +480,8 @@ SELECT s.ticker AS bbg_ticker, s.name AS subsidiary, s.stake_order, s.pct::float
     is_private: "true = filial no listada (valorizada por múltiplo).", multiple_type: "Múltiplo usado en privadas: 'P/BV', 'P/E' o 'FV/E'. NULL en listadas.",
     target_multiple: "Múltiplo objetivo (privadas).", book_value_ltm: "Patrimonio contable LTM (privadas).", ebitda_ltm: "EBITDA LTM (privadas).",
     net_income_ltm: "Utilidad neta LTM (privadas).", net_debt_ltm: "Deuda financiera neta LTM (privadas).", equity: "Equity (privadas).",
-    roe_ltm: "ROE LTM (privadas), como viene de Excel.", updated_at: "Última carga.",
+    roe_ltm: "ROE LTM (privadas), como viene de Excel.",
+    intl_shares: "Número de acciones de la filial internacional (columna \"# acciones internacional\"), en la unidad de la planilla. NULL si no aplica.", updated_at: "Última carga.",
   });
 
 V("holding_discount_projections",
@@ -825,7 +826,7 @@ const publicTableComments = {
   bank_ficha_statements: "Estados financieros reportados de la ficha de BANCOS (hoja Send Ficha, macro SubirFichaBanco → /api/ficha/ingest kind=bank). Mismas columnas que ficha_statements. Vista para IA: ai.reported_bank_financials.",
   bank_ficha_kpis: "KPIs reportados de la ficha de BANCOS. Mismas columnas que ficha_kpis. Vista para IA: ai.reported_bank_kpis.",
   dcto_headers: "Descuento holding: una fila por holding cargado (hoja Send Dcto, macro SubirDcto → /api/dcto/ingest). Cada carga borra el ticker en cascada y reinserta.",
-  dcto_holding_fields: "Descuento holding: datos del holding (etiqueta/valor, filas 9-14 de la hoja). Vista para IA: ai.holding_discount_inputs.",
+  dcto_holding_fields: "Descuento holding: datos del holding (etiqueta/valor, filas 9-13 de la hoja). Vista para IA: ai.holding_discount_inputs.",
   dcto_stakes: "Descuento holding: participaciones en filiales; las privadas traen su bloque de valorización. Vista para IA: ai.holding_discount_stakes.",
   dcto_projections: "Descuento holding: EBITDA / Net Income proyectados de las filiales privadas. Vista para IA: ai.holding_discount_projections.",
   pick_sectors: "Sectores de Top Picks, por región (CHILE / LATAM).",

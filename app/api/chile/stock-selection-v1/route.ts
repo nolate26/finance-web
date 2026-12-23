@@ -8,7 +8,7 @@ import { fixYahooTicker } from "@/lib/yahooTickerFixes";
 import { normBBG } from "@/lib/bbg";
 import { norm, cleanBBG, candidateRows, SERIES_NAMES, EXTRA_TICKERS } from "@/lib/ssHomologacion";
 import {
-  qKey, hasPeriod, loadFichaFunds, loadModelPicks, modelScale, recLabel,
+  qKey, hasPeriod, loadFichaFunds, quarterFx, loadModelPicks, modelScale, recLabel,
   type Fund, type ModelPick,
 } from "@/lib/ssFichaModel";
 import { loadSsUniverse } from "@/lib/ssUniverse";
@@ -172,6 +172,7 @@ export interface SsV1Payload {
   periods:    SsV1Period[]; // quarters disponibles (desc), para el selector
   selFy:      number;       // período n activo
   selQ:       number;
+  fx:         number | null; // CLP por USD de las fichas del período n: TC por defecto
   companies:  SsV1Company[];
   // Retornos: fecha del snapshot vigente y cuántas series machearon. La vista lo muestra
   // como "al DD/MM/YY" sobre las columnas de retorno, que NO son del día del precio.
@@ -718,6 +719,7 @@ export async function GET(request: NextRequest) {
 
     const payload: SsV1Payload = {
       withPrices,
+      fx: selFy ? await quarterFx(selFy, selQ) : null,
       periodN: selFy ? labelOf(selFy, selQ) : null,
       periodN4: selFy ? labelOf(selFy - 1, selQ) : null,
       ytdLabel:     selFy ? ytdLabelOf(selFy) : null,

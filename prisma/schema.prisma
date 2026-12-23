@@ -1581,13 +1581,13 @@ model DctoHeader {
   @@map("dcto_headers")
 }
 
-// Datos del holding: filas 9, 10, 11, 13 y 14 de la hoja (etiqueta en D, valor en E).
+// Datos del holding: filas 9, 10, 12 y 13 de la hoja (etiqueta en D, valor en E).
 // Las etiquetas viajan con la grafía de la planilla (no hay lista fija).
 model DctoHoldingField {
   id         Int     @id @default(autoincrement())
   ticker     String  @db.VarChar(100)
   field      String  @db.VarChar(255)                       // Etiqueta de la columna D
-  fieldOrder Int     @map("field_order")                    // 1..5 según la fila de la hoja
+  fieldOrder Int     @map("field_order")                    // 1..4 según la fila de la hoja
   value      Decimal @db.Decimal(24, 6)
 
   header     DctoHeader @relation(fields: [ticker], references: [ticker], onDelete: Cascade)
@@ -1596,7 +1596,7 @@ model DctoHoldingField {
   @@map("dcto_holding_fields")
 }
 
-// "Stakes in Subsidiaries" (desde la fila 16). Las privadas (is_private) traen además su bloque
+// "Stakes in Subsidiaries" (desde la fila 15). Las privadas (is_private) traen además su bloque
 // de valorización (columnas nullable; en las públicas quedan NULL: se valorizan a mercado).
 model DctoStake {
   id             Int      @id @default(autoincrement())
@@ -1606,6 +1606,7 @@ model DctoStake {
   pct            Decimal  @db.Decimal(18, 8)                // % de participación, tal como viene de la celda (Excel: 0.55 = 55%)
   ccy            String   @db.VarChar(10)                   // Moneda de la subsidiaria (columna F)
   isPrivate      Boolean  @map("is_private")
+  intlShares     Decimal? @map("intl_shares") @db.Decimal(24, 8) // "# acciones internacional" (columna G), tal como viene de la hoja; NULL si vacía
   // Bloque privado (NULL en públicas, o si la celda venía vacía)
   multiple       String?  @db.VarChar(50)                   // Tipo de múltiplo: "P/BV", "P/E" o "FV/E"
   targetMultiple Decimal? @map("target_multiple") @db.Decimal(18, 6)

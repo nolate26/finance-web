@@ -12,6 +12,7 @@
 // modelo, y evita la homologación por nombre de las tablas viejas.
 import { prisma } from "@/lib/prisma";
 import { normBBG } from "@/lib/bbg";
+import { fxLooksWrong } from "@/lib/fxRange";
 import { SS_SECTION, SS_LINES, SS_BANK_LINES } from "@/lib/fichaSs";
 
 export const qKey = (fy: number, q: number) => fy * 10 + q;
@@ -134,6 +135,28 @@ function buildFunds(rows: FichaRow[], lines: typeof FICHA_LINES): Map<string, Fu
     }
   }
   return out;
+}
+
+/**
+ * FX (CLP por USD) de las fichas de un trimestre: el TC por defecto de Stock Selection y de
+ * Resumen de Resultados. Es el más repetido entre las fichas en CLP (empresas y bancos), un voto
+ * por ficha, y no el de la última subida: una sola hoja con el FX mal puesto movería toda la
+ * tabla. Empate → el subido más recientemente. null si ninguna ficha tiene ese trimestre.
+ *
+ * La macro estampa UN FX por subida en todos los períodos de la ficha: para un trimestre pasado
+ * devuelve el FX vigente al subirla, no el de cierre de ese trimestre.
+ */
+export async function quarterFx(year: number, quarter: number): Promise<number | null> {
+  const args = { by: ["ticker", "fx"] as ("ticker" | "fx")[], where: { currency: "CLP", periodType: "Q", year, quarter }, _max: { updatedAt: true as const } };
+  const [co, bk] = await Promise.all([prisma.fichaStatement.groupBy(args), prisma.bankFichaStatement.groupBy(args)]);
+  const votes = new Map<number, { n: number; last: number }>();
+  for (const r of [...co, ...bk]) {
+    const fx = Number(r.fx);
+    if (fxLooksWrong("CLP", fx)) continue;
+    const v = votes.get(fx) ?? { n: 0, last: 0 };
+    votes.set(fx, { n: v.n + 1, last: Math.max(v.last, r._max.updatedAt?.getTime() ?? 0) });
+  }
+  return [...votes].sort(([, a], [, b]) => b.n - a.n || b.last - a.last)[0]?.[0] ?? null;
 }
 
 /** ¿Tiene fundamentales (no sólo acciones) en ese trimestre? */
