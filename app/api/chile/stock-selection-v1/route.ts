@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import YahooFinance from "yahoo-finance2";
+import { yf, fetchPrice, fetchPricesChunked } from "@/lib/yahooPrice";
 import { OVERRIDE_FIELD_KEYS } from "@/lib/ssOverrideFields";
 // Parche de tickers Yahoo rotos en la fuente. Vive en lib/ porque el panel de admin
 // necesita mostrar qué filas está reescribiendo (y Next no deja exportarlo desde acá).
@@ -16,12 +16,6 @@ import { AGG_TICKER_LIST } from "@/lib/ssReturnTickers";
 import { SS_DIV_YEARS } from "@/lib/ssDivYears";
 
 export const dynamic = "force-dynamic";
-
-// `validation.logErrors: false` — Yahoo devuelve `meta.currency: null` en listados nuevos
-// (PAMPA.SN, recién renombrada), y el esquema de la librería exige string: tira y escupe
-// media pantalla de log en CADA pedido de precio. El error se sigue lanzando y lo atrapa
-// fetchPrice, que cae a quote(); lo único que se apaga es el ruido en la consola.
-const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"], validation: { logErrors: false } });
 
 // ── Public types ──────────────────────────────────────────────────────────────
 // El frontend aplica conv() con el TC manual. La API devuelve fundamentales en su
@@ -202,71 +196,6 @@ const PROJ_Y1 = PROJ_Y0 + 1;
 // el panel de admin resuelve los nombres con las mismas reglas: si se duplicaran, el
 // panel podría reportar "se ve" una compañía que la vista está descartando.
 
-// ── Precio (Yahoo) ──────────────────────────────────────────────────────────────
-// SÓLO el último precio. Los retornos ya NO se calculan acá: se cargan a
-// ticker_return_snapshot desde Bloomberg (POST /api/ingest, table "TickerReturnSnapshot").
-//
-// Por qué se sacaron: la serie diaria de Yahoo para .SN inventa barras — volumen 0 y
-// OHLC plano copiando el último cierre real — 24 de las últimas 120 en TODOS los papeles
-// líquidos, con un bloque de 13 días hábiles seguidos; y omite sesiones (falta 2025-12-31,
-// que es la base del YTD). Contra Bloomberg, CAP daba 1 mes −15.7% vs −14.8% y YTD −28.2%
-// vs −29.0%, porque la fecha base caía sobre una barra inventada o faltante. El último
-// precio puntual sí es correcto y se contrasta contra el cierre, así que se conserva.
-const DAY = 86400000;
-interface YChartQuote { date: Date; close: number | null }
-interface YChart { meta?: { currency?: string; regularMarketPrice?: number }; quotes: YChartQuote[] }
-interface PriceData { price: number | null; currency: string | null }
-
-async function priceFromChart(ticker: string): Promise<PriceData | null> {
-  try {
-    const period2 = new Date();
-    // 90 días: suficiente para tener un cierre real incluso en los papeles que pasan
-    // semanas sin operar (AFPCAPITAL.SN no transa desde jun-2026).
-    const period1 = new Date(period2.getTime() - 90 * DAY);
-    const chart = (await yf.chart(ticker, { period1, period2, interval: "1d" })) as YChart;
-
-    let last: number | null = null, lastT = -Infinity;
-    for (const q of chart.quotes ?? []) {
-      if (q.close == null || !isFinite(q.close) || !q.date) continue;
-      const t = new Date(q.date).getTime();
-      if (t >= lastT) { lastT = t; last = q.close; }
-    }
-    if (last == null) return null;
-
-    // meta.regularMarketPrice suele ir un día más adelante que la serie de cierres y es el
-    // que calza con la referencia, así que se prefiere. Pero en papeles sin volumen Yahoo
-    // devuelve ahí un precio indicativo que no corresponde: AFPCAPITAL.SN informa 310
-    // contra un último cierre real de 247,5 (+25%) tras 14 ruedas sin operar. Por eso se
-    // acepta sólo si está dentro de ±15% del último cierre; si no, se cae al cierre.
-    const meta = chart.meta?.regularMarketPrice;
-    const metaOk = meta != null && isFinite(meta) && meta > 0 && last > 0 && Math.abs(meta / last - 1) <= 0.15;
-    return { price: metaOk ? meta : last, currency: chart.meta?.currency ?? null };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Precio de una acción: chart primero, quote de respaldo.
- *
- * El respaldo NO es defensivo de más — es la única vía para los listados recién renombrados.
- * Con PAMPA.SN (ex Oro Blanco) Yahoo manda `meta.currency: null`, el esquema de la librería
- * lo rechaza y `chart()` LANZA; antes eso se tragaba en el catch y la fila quedaba sin
- * precio pese a que el símbolo existe y cotiza. `quote()` sobre el mismo símbolo devuelve
- * 10,6 sin chistar. Al revés también pasa: ORO-BLANCO.SN todavía da chart pero ya no da
- * quote. Los dos símbolos son el mismo papel en distintas etapas de la migración, así que
- * hace falta probar las dos vías.
- */
-async function fetchPrice(ticker: string): Promise<PriceData | null> {
-  const porChart = await priceFromChart(ticker);
-  if (porChart?.price != null) return porChart;
-  try {
-    const q = await yf.quote(ticker);
-    const p = q?.regularMarketPrice;
-    if (p != null && isFinite(p) && p > 0) return { price: p, currency: q?.currency ?? null };
-  } catch { /* sin quote tampoco: la fila queda sin precio */ }
-  return null;
-}
 // Nivel de índice: sólo los que Yahoo sirve por quote (chart viene vacío para éstos, así
 // que no hay retornos históricos, sólo el nivel actual). Sub-índices IGPA y "Mon" no existen.
 const INDEX_TICKERS: Record<string, string> = {
@@ -290,17 +219,6 @@ async function fetchIndexLevels(): Promise<Record<string, IndexLevel>> {
   );
   return out;
 }
-async function fetchPricesChunked(tickers: string[]): Promise<Map<string, PriceData>> {
-  const out = new Map<string, PriceData>();
-  const CHUNK = 8;
-  for (let i = 0; i < tickers.length; i += CHUNK) {
-    const batch = tickers.slice(i, i + CHUNK);
-    const res = await Promise.all(batch.map((t) => fetchPrice(t)));
-    res.forEach((p, j) => { if (p) out.set(batch[j], p); });
-  }
-  return out;
-}
-
 // ── Route ─────────────────────────────────────────────────────────────────────
 interface EmpRow { tickerBloomberg: string | null; isin: string | null; industriaChile: string | null; industriaGics: string | null; nombreLatam: string; yahooFinanceTicker: string | null; moneda: string | null; }
 interface ResolvedName { tickerBBG: string | null; yahoo: string | null; industria: string | null; gics: string | null; moneda: string | null; }
@@ -309,6 +227,10 @@ export async function GET(request: NextRequest) {
   const withPrices = request.nextUrl.searchParams.get("withPrices") === "true";
   const fyParam = request.nextUrl.searchParams.get("fy");
   const qParam = request.nextUrl.searchParams.get("q");
+  // ?only=QUINENC CI,CCU CI → sólo esas compañías (y sin niveles de índice). Lo usa Descuentos
+  // para no pedirle a Yahoo los precios de todo el universo.
+  const onlyParam = request.nextUrl.searchParams.get("only");
+  const only = onlyParam ? new Set(onlyParam.split(",").map((t) => normBBG(t))) : null;
 
   try {
     const [fichaFunds, modelPicks, universe, empresas] = await Promise.all([
@@ -553,7 +475,7 @@ export async function GET(request: NextRequest) {
     // Tentos). Ahora Admin Issues → Filas las lista como "fichas fuera del orden" para sumarlas
     // a mano o borrarlas.
 
-    const companies: SsV1Company[] = [];
+    let companies: SsV1Company[] = [];
     // Moneda de cotización según la maestra, para cuando Yahoo no la manda. Pasa en los
     // listados recién renombrados (PAMPA.SN llega con currency null): sin este respaldo el
     // precio se muestra pero el M.Cap sale vacío, porque conv() sólo entiende CLP y USD.
@@ -696,12 +618,13 @@ export async function GET(request: NextRequest) {
       companies.push(co);
     }
     companies.sort((a, b) => a.company.localeCompare(b.company));
+    if (only) companies = companies.filter((c) => [c.tickerBBG, ...c.series.map((x) => x.bbg)].some((t) => t != null && only.has(normBBG(t))));
 
     // ── Precios (Yahoo, on-demand) ────────────────────────────────────────────
     let indexLevels: Record<string, IndexLevel> | undefined;
     if (withPrices) {
       const tickers = [...new Set(companies.flatMap((c) => c.series.map((s) => s.yahooTicker)).filter((t): t is string => !!t))];
-      const [priceMap, levels] = await Promise.all([fetchPricesChunked(tickers), fetchIndexLevels()]);
+      const [priceMap, levels] = await Promise.all([fetchPricesChunked(tickers), only ? undefined : fetchIndexLevels()]);
       indexLevels = levels;
       // Sólo precio y moneda: los retornos ya quedaron puestos desde el snapshot.
       for (const c of companies) {

@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback, useState } from "react";
+import LiquidityTableModal from "./LiquidityTableModal";
 import type { LiquiditySnap, PriceRange52wSnap, ShortInterestSnap } from "@/app/api/companies/[ticker]/route";
 import { FONT_SECONDARY } from "@/lib/patriaTheme";
 
@@ -7,6 +9,9 @@ interface Props {
   priceRange: PriceRange52wSnap | null;
   shortInterest: ShortInterestSnap | null;
   liquidity?: LiquiditySnap | null;
+  ticker?: string;
+  /** Abrir otra compañía desde la tabla comparativa de liquidez. */
+  onSelectTicker?: (ticker: string) => void;
 }
 
 function fmtPrice(v: number): string {
@@ -25,7 +30,9 @@ function fmtSnapDate(iso: string): string {
   return `${months[m - 1]} ${d}, ${y}`;
 }
 
-export default function KPICards({ priceRange, shortInterest, liquidity = null }: Props) {
+export default function KPICards({ priceRange, shortInterest, liquidity = null, ticker, onSelectTicker }: Props) {
+  const [liqOpen, setLiqOpen] = useState(false);
+  const closeLiq = useCallback(() => setLiqOpen(false), []);
   const CARD: React.CSSProperties = {
     background: "#F5F7FD",
     border: "1px solid rgba(13,13,56,0.08)",
@@ -161,9 +168,19 @@ export default function KPICards({ priceRange, shortInterest, liquidity = null }
         </div>
       </div>
 
-      {/* Liquidity card */}
-      <div style={CARD}>
-        <div style={LABEL}>Liquidity (USD)</div>
+      {/* Liquidity card — un clic abre la tabla comparativa de todas las compañías */}
+      <div
+        role="button"
+        tabIndex={0}
+        title="Compare liquidity across companies"
+        onClick={() => setLiqOpen(true)}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setLiqOpen(true); } }}
+        style={{ ...CARD, cursor: "pointer" }}
+      >
+        <div style={{ ...LABEL, display: "flex", justifyContent: "space-between", gap: 8 }}>
+          <span>Liquidity (USD)</span>
+          <span style={{ color: "#2044DC", letterSpacing: 0, textTransform: "none", whiteSpace: "nowrap" }}>Compare →</span>
+        </div>
         {liquidity ? (
           <>
             {([["5D", liquidity.adv5d], ["3M", liquidity.adv3m], ["6M", liquidity.adv6m]] as const).map(([label, v]) => (
@@ -182,6 +199,14 @@ export default function KPICards({ priceRange, shortInterest, liquidity = null }
           <div style={{ color: "rgba(13,13,56,0.28)", fontSize: 12, textAlign: "center" }}>—</div>
         )}
       </div>
+
+      {liqOpen && (
+        <LiquidityTableModal
+          ticker={ticker}
+          onClose={closeLiq}
+          onSelect={(t) => { closeLiq(); if (t !== ticker) onSelectTicker?.(t); }}
+        />
+      )}
     </div>
   );
 }

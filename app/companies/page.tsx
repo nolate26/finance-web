@@ -696,6 +696,11 @@ function CompaniesPageContent() {
                     priceRange={latestPriceRange}
                     shortInterest={deepDive.shortInterest}
                     liquidity={deepDive.liquidity}
+                    ticker={selectedItem?.ticker}
+                    onSelectTicker={(t) => {
+                      const item = [...companies, ...universe].find((c) => c.ticker === t);
+                      if (item) selectFromSidebar(item);
+                    }}
                   />
                 </div>
               </div>

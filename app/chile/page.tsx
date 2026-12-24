@@ -5,17 +5,19 @@ import { useSearchParams } from "next/navigation";
 import TabSpacer from "@/components/TabSpacer";
 import ActiveDecisions from "@/components/chile/ActiveDecisions";
 import StockSelectionV1 from "@/components/chile/StockSelectionV1";
+import Descuentos from "@/components/chile/Descuentos";
 import LastFicha from "@/components/chile/LastFicha";
 import ResumenResultados from "@/components/chile/ResumenResultados";
 
 // Top Picks salió de acá: vive en Analyst Estimates como "Top Picks Chile".
 // Projections se eliminó (2026-11-18): las proyecciones salen de los modelos del analista.
-type ActiveTab = "stock-selection" | "last-ficha" | "resumen" | "active-decisions";
+type ActiveTab = "stock-selection" | "descuentos" | "last-ficha" | "resumen" | "active-decisions";
 
-// `spacerBefore` abre un separador antes de la pestaña: agrupa Stock Selection, Last
-// Ficha y Resumen de Resultados a la izquierda y despega Multiples Range del bloque principal.
+// `spacerBefore` abre un separador antes de la pestaña: agrupa Stock Selection, Descuentos,
+// Last Ficha y Resumen de Resultados a la izquierda y despega Multiples Range del bloque principal.
 const TABS: { key: ActiveTab; label: string; spacerBefore?: boolean }[] = [
   { key: "stock-selection",  label: "Stock Selection" },
+  { key: "descuentos",       label: "Descuentos"      },
   { key: "last-ficha",       label: "Last Ficha"      },
   { key: "resumen",          label: "Resumen de Resultados" },
   { key: "active-decisions", label: "Multiples Range", spacerBefore: true },
@@ -90,6 +92,9 @@ function ChilePageContent() {
 
       {/* ── Stock Selection ─────────────────────────────────────────────────── */}
       {activeTab === "stock-selection" && <StockSelectionV1 />}
+
+      {/* ── Descuentos (holdings) ───────────────────────────────────────────── */}
+      {activeTab === "descuentos" && <Descuentos />}
 
       {/* ── Last Ficha ──────────────────────────────────────────────────────── */}
       {/* key: un link nuevo a otra compañía vuelve a montar la vista en esa compañía. */}
