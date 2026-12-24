@@ -19,8 +19,9 @@ const ADV: { key: AdvKey; label: string }[] = [
 
 const SELECTED_BG = "#E1E9FF"; // opaco: la fila de la compañía abierta
 
+// Dos decimales en todas: las small caps transan menos de USD 0.1M y las comas quedan alineadas.
 const fmtMn = (v: number | null) =>
-  v == null ? "—" : (v / 1e6).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  v == null ? "—" : (v / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function fmtDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -101,11 +102,11 @@ export default function LiquidityTableModal({ ticker, onSelect, onClose }: Props
 
   return (
     <div onClick={onClose} className="modal-overlay"
-      style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(13,13,56,0.55)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "32px 24px" }}>
+      style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(13,13,56,0.55)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "12px 16px" }}>
       <div onClick={(e) => e.stopPropagation()} className="modal-card" role="dialog" aria-modal="true" aria-label="Liquidity comparison"
-        style={{ background: "#fff", borderRadius: 16, boxShadow: "0 32px 80px rgba(13,13,56,0.28)", width: "100%", maxWidth: 960, height: "85dvh", display: "flex", flexDirection: "column", overflow: "hidden", fontFamily: FONT_SECONDARY }}>
+        style={{ background: "#fff", borderRadius: 16, boxShadow: "0 32px 80px rgba(13,13,56,0.28)", width: "100%", maxWidth: 1200, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", fontFamily: FONT_SECONDARY }}>
 
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "16px 20px", background: PATRIA.darkBlue, flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "10px 20px", background: PATRIA.darkBlue, flexShrink: 0 }}>
           <div>
             <div style={{ fontSize: 16, fontWeight: 700, color: "#fff" }}>Liquidity — Avg Daily Traded Value</div>
             <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.72)", marginTop: 3 }}>
@@ -119,7 +120,7 @@ export default function LiquidityTableModal({ ticker, onSelect, onClose }: Props
           </button>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "12px 20px", borderBottom: `1px solid ${BORDER.base}`, flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "8px 20px", borderBottom: `1px solid ${BORDER.base}`, flexShrink: 0 }}>
           <div style={{ position: "relative", flex: "1 1 180px" }}>
             <Search size={13} style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", color: TEXT.muted, pointerEvents: "none" }} />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search company or ticker…" aria-label="Search company"
@@ -142,7 +143,7 @@ export default function LiquidityTableModal({ ticker, onSelect, onClose }: Props
         </div>
 
         {rows && (
-          <div style={{ padding: "8px 20px", fontSize: 11.5, color: TEXT.label, background: SURFACE.subtle, borderBottom: `1px solid ${BORDER.base}`, flexShrink: 0 }}>
+          <div style={{ padding: "5px 20px", fontSize: 11.5, color: TEXT.label, background: SURFACE.subtle, borderBottom: `1px solid ${BORDER.base}`, flexShrink: 0 }}>
             {visible.length} {visible.length === 1 ? "company" : "companies"}
             {current?.rank != null && <> · <b style={{ color: PATRIA.kingBlue }}>{current.nombre}</b> ranks <b style={{ color: TEXT.body }}>#{current.rank}</b> of {ranked.total} by {sortLabel}</>}
           </div>
@@ -189,10 +190,11 @@ export default function LiquidityTableModal({ ticker, onSelect, onClose }: Props
                           style={{ padding: 0, background: "none", border: "none", cursor: "pointer", font: "inherit", fontWeight: 700, color: PATRIA.kingBlue, textAlign: "left" }}>
                           {r.nombre}
                         </button>
-                        <div style={{ fontSize: 10, color: TEXT.muted }}>
+                        {/* En la misma línea que el nombre: filas de un renglón, más compañías a la vista. */}
+                        <span style={{ marginLeft: 8, fontSize: 10, color: TEXT.muted }}>
                           {r.ticker.replace(/ EQUITY$/, "")}
                           <span className="phone-only">{r.country ? ` · ${countryName(r.country)}` : ""}</span>
-                        </div>
+                        </span>
                       </td>
                       <td style={{ ...td, color: TEXT.label }} className="hide-phone">{r.country ? countryName(r.country) : "—"}</td>
                       <td style={{ ...td, color: TEXT.label }} className="hide-phone">{r.industry ?? "—"}</td>
@@ -219,5 +221,5 @@ const th: React.CSSProperties = {
   textTransform: "uppercase", color: TEXT.label, whiteSpace: "nowrap",
 };
 const td: React.CSSProperties = {
-  padding: "7px 12px", borderBottom: `1px solid ${BORDER.subtle}`, fontVariantNumeric: "tabular-nums", verticalAlign: "middle",
+  padding: "3px 12px", lineHeight: 1.35, borderBottom: `1px solid ${BORDER.subtle}`, fontVariantNumeric: "tabular-nums", verticalAlign: "middle",
 };

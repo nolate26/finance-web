@@ -137,11 +137,13 @@ export default function Descuentos() {
   const [phoneView, setPhoneView] = useState(PHONE_SUMMARY.id);
   const reqId = useRef(0);
 
-  // Los precios se traen siempre: son pocos papeles y sin ellos no hay NAV que mostrar.
-  const load = useCallback((key: string | null) => {
+  // Los precios no se guardan: la vista abre sin ellos y se piden en vivo a Yahoo con el botón,
+  // igual que en Stock Selection.
+  const load = useCallback((key: string | null, withPrices: boolean) => {
     const id = ++reqId.current;
     setLoading(true); setError(false);
-    const qs = new URLSearchParams({ withPrices: "true" });
+    const qs = new URLSearchParams();
+    if (withPrices) qs.set("withPrices", "true");
     if (key) { const [fy, q] = key.split("-"); qs.set("fy", fy); qs.set("q", q); }
     fetch(`/api/chile/descuentos?${qs}`)
       .then((r) => r.json())
@@ -149,7 +151,7 @@ export default function Descuentos() {
       .catch(() => { if (id === reqId.current) setError(true); })
       .finally(() => { if (id === reqId.current) setLoading(false); });
   }, []);
-  useEffect(() => { load(null); }, [load]);
+  useEffect(() => { load(null, false); }, [load]);
 
   const tc = tcEdit ?? data?.fx ?? 900;
   const blocks = useMemo(() => {
@@ -161,14 +163,14 @@ export default function Descuentos() {
   if (!data) {
     return error
       ? <div style={{ textAlign: "center", padding: 40, color: TEXT.muted, fontSize: 13 }}>No se pudo cargar Descuentos.
-          <div><button onClick={() => load(period)} style={{ ...primaryBtn, marginTop: 10 }}>Reintentar</button></div></div>
+          <div><button onClick={() => load(period, false)} style={{ ...primaryBtn, marginTop: 10 }}>Reintentar</button></div></div>
       : <div className="flex items-center justify-center" style={{ padding: 60 }}>
           <div className="w-8 h-8 rounded-full border-2 animate-spin" style={{ borderColor: "rgba(13,13,56,0.12)", borderTopColor: PATRIA.kingBlue }} /></div>;
   }
 
   const groups = isPhone ? [[PHONE_SUMMARY, ...GROUPS].find((g) => g.id === phoneView) ?? PHONE_SUMMARY] : GROUPS;
   const nCols = groups.reduce((n, g) => n + g.cols.length, 0);
-  const warnings = blocks.filter((b) => b.missing.length);
+  const warnings = data.withPrices ? blocks.filter((b) => b.missing.length) : [];
 
   return (
     <div>
@@ -181,7 +183,7 @@ export default function Descuentos() {
           <div style={box}>
             <span style={boxLabel}>Período</span>
             <select aria-label="Período" value={period ?? `${data.selFy}-${data.selQ}`} disabled={loading}
-              onChange={(e) => { setPeriod(e.target.value); load(e.target.value); }} style={{ ...field, cursor: "pointer" }}>
+              onChange={(e) => { setPeriod(e.target.value); load(e.target.value, data.withPrices); }} style={{ ...field, cursor: "pointer" }}>
               {data.periods.map((p) => <option key={p.label} value={`${p.fy}-${p.q}`}>{p.label}</option>)}
             </select>
           </div>
@@ -190,9 +192,9 @@ export default function Descuentos() {
             <FxInput key={c} label={`${c}/USD`} def={data.cross[c]} defLabel="Yahoo" value={crossEdit[c] ?? null}
               onChange={(v) => setCrossEdit((p) => ({ ...p, [c]: v }))} valid={(v) => v > 0} />
           ))}
-          <button onClick={() => load(period)} disabled={loading} style={{ ...primaryBtn, opacity: loading ? 0.7 : 1 }}>
+          <button onClick={() => load(period, true)} disabled={loading} style={{ ...primaryBtn, opacity: loading ? 0.7 : 1 }}>
             <RefreshCw size={13} style={loading ? { animation: "spin 0.8s linear infinite" } : undefined} />
-            {loading ? "Trayendo…" : "Actualizar precios"}
+            {loading ? "Trayendo…" : data.withPrices ? "Actualizar precios" : "Traer precios (Yahoo)"}
           </button>
         </div>
       </div>

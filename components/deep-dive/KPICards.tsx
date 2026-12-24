@@ -18,10 +18,10 @@ function fmtPrice(v: number): string {
   return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-// liquidity_snapshot guarda USD (no millones) → "USD 12.4M".
+// liquidity_snapshot guarda USD (no millones) → "USD 12.41M".
 function fmtUsdMn(v: number | null): string {
   if (v == null) return "—";
-  return `USD ${(v / 1e6).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}M`;
+  return `USD ${(v / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}M`;
 }
 
 function fmtSnapDate(iso: string): string {
